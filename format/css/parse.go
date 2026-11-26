@@ -40,20 +40,28 @@ func (p *parser) acceptRun(c tokenCategory) {
 }
 
 func parse(tokens []token) (Selector, error) {
-	p := &parser{tokens: tokens}
+	return (&parser{tokens: tokens}).parse()
+}
+
+func (p *parser) parse() (Selector, error) {
 	s, err := p.parseSimpleSelectorSequence()
 	if err != nil {
 		return nil, err
 	}
-	for {
-		if p.peek().category == tokenEOF {
-			return s, nil
-		}
-		s, err = p.parseComplexSelectorSequence(s)
-		if err != nil {
+	for p.peek().category != tokenEOF {
+		c := p.parseCombinator()
+		if c == "," {
+			s2, err := p.parse()
+			return &UnionSelector{s, s2}, err
+		} else if f := Combinators[c]; f == nil {
+			return nil, fmt.Errorf("bad combinator: '%s'", c)
+		} else if s2, err := p.parseSimpleSelectorSequence(); err != nil {
 			return nil, err
+		} else {
+			s = f(s, s2)
 		}
 	}
+	return s, nil
 }
 
 func (p *parser) parseSimpleSelectorSequence() (Selector, error) {
@@ -100,19 +108,6 @@ loop:
 		return nil, errors.New("empty simple selector sequence")
 	}
 	return &s, nil
-}
-
-func (p *parser) parseComplexSelectorSequence(s1 Selector) (Selector, error) {
-	combinator := p.parseCombinator()
-	f := Combinators[combinator]
-	if f == nil {
-		return nil, fmt.Errorf("bad combinator: '%s'", combinator)
-	}
-	s2, err := p.parseSimpleSelectorSequence()
-	if err != nil {
-		return nil, err
-	}
-	return f(s1, s2), nil
 }
 
 func (p *parser) parseAttributeSelector() (Selector, error) {

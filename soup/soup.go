@@ -25,6 +25,23 @@ func MustParse(r io.Reader) *Node {
 	return n
 }
 
+func ParseXHTML(r io.Reader) (*Node, error) {
+	z, w := html.NewTokenizer(r), &strings.Builder{}
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		raw := string(z.Raw())
+		if tt == html.SelfClosingTagToken {
+			name, _ := z.TagName()
+			z.NextIsNotRawText()
+			raw = strings.TrimSuffix(raw, "/>") + "></" + string(name) + ">"
+		}
+		w.WriteString(raw)
+	}
+	if err := z.Err(); err != io.EOF {
+		return nil, err
+	}
+	return Parse(strings.NewReader(w.String()))
+}
+
 func Load(client *http.Client, url string) (*Node, error) {
 	res, err := client.Get(url)
 	if err != nil {
@@ -87,13 +104,13 @@ func (n *Node) AllSel(s css.Selector) Nodes {
 }
 
 func (n *Node) Text() string {
-	var out strings.Builder
-	appendText(&out, AsHTMLNode(n))
-	return out.String()
+	w := &strings.Builder{}
+	appendText(w, AsHTMLNode(n))
+	return w.String()
 }
 
 func (n *Node) TrimmedText() string {
-	return trimmed(n.Text())
+	return Trimmed(n.Text())
 }
 
 func (n *Node) OuterHTML() string {

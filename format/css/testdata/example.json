@@ -112,6 +112,44 @@
         ]
       }
     },
+    "ul > .pear, ul > .apple": {
+      "SelectorA": {
+        "Parent": {
+          "Selectors": [
+            {
+              "Element": "ul"
+            }
+          ]
+        },
+        "Selector": {
+          "Selectors": [
+            {
+              "Key": "class",
+              "Value": "pear",
+              "Type": "~="
+            }
+          ]
+        }
+      },
+      "SelectorB": {
+        "Parent": {
+          "Selectors": [
+            {
+              "Element": "ul"
+            }
+          ]
+        },
+        "Selector": {
+          "Selectors": [
+            {
+              "Key": "class",
+              "Value": "apple",
+              "Type": "~="
+            }
+          ]
+        }
+      }
+    },
     "ul li": {
       "Ancestor": {
         "Selectors": [
@@ -155,6 +193,10 @@
       "<li class=\"pear\">Pear</li>"
     ],
     "ul .pear": [
+      "<li class=\"pear\">Pear</li>"
+    ],
+    "ul > .pear, ul > .apple": [
+      "<li class=\"apple\">Apple</li>",
       "<li class=\"pear\">Pear</li>"
     ],
     "ul li": [

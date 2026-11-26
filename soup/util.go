@@ -15,23 +15,35 @@ func AsHTMLNode(n *Node) *html.Node  { return (*html.Node)(n) }
 func AsNode(n *html.Node) *Node      { return (*Node)(n) }
 func AsNodes(ns *[]*html.Node) Nodes { return *(*[]*Node)(unsafe.Pointer(ns)) }
 
-var duplicateWhitespace = regexp.MustCompile(`\s+(\n)\s*|\s*(\n)\s+|(\s)\s+`)
+var whitespace = regexp.MustCompile(`[\s\p{Zs}]+`)
 
-func appendText(out *strings.Builder, n *html.Node) {
-	switch {
-	case n == nil || n.Type == html.CommentNode:
+func appendText(w *strings.Builder, n *html.Node) {
+	if n == nil {
 		return
-	case n.Type == html.ElementNode && n.Data == "br":
-		out.WriteString("\n")
-	case n.Type == html.TextNode:
-		out.WriteString(n.Data)
-	default:
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			appendText(out, c)
+	} else if n.Type == html.TextNode {
+		w.WriteString(n.Data)
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch {
+		case c.Type == html.TextNode:
+			w.WriteString(c.Data)
+		case c.Type != html.ElementNode || c.Data == "script" || c.Data == "style":
+		case c.Data == "br":
+			w.WriteString("\n")
+		default:
+			if c.PrevSibling != nil && c.PrevSibling.Type != html.TextNode {
+				w.WriteString(" ")
+			}
+			appendText(w, c)
 		}
 	}
 }
 
-func trimmed(s string) string {
-	return duplicateWhitespace.ReplaceAllString(strings.TrimSpace(s), "$1")
+func Trimmed(s string) string {
+	return whitespace.ReplaceAllStringFunc(strings.TrimSpace(s), func(ws string) string {
+		if strings.Contains(ws, "\n") {
+			return "\n"
+		}
+		return " "
+	})
 }

@@ -113,7 +113,6 @@ var Combinators = map[string]func(Selector, Selector) Selector{
 	">": func(s1, s2 Selector) Selector { return &ChildSelector{s1, s2} },
 	"+": func(s1, s2 Selector) Selector { return &NextSiblingSelector{s1, s2} },
 	"~": func(s1, s2 Selector) Selector { return &SubsequentSiblingSelector{s1, s2} },
-	",": func(s1, s2 Selector) Selector { return &UnionSelector{s1, s2} },
 }
 
 func init() {
