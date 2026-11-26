@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -22,7 +23,7 @@ import (
 
 	"maps"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/niklasfasching/x/ssh"
 )
 
 type Remote struct {
@@ -35,7 +36,6 @@ type Client interface {
 	Close() error
 }
 
-type SSH struct{ *ssh.Client }
 type Shell struct{ Dir string }
 type readCloser struct {
 	io.Reader
@@ -46,7 +46,7 @@ type Commit struct {
 	Hash    string
 	Meta    map[string]string
 	Objects map[string][]byte
-	FS      map[string]any
+	FS      map[string][2]string
 	Parent  *Commit
 }
 
@@ -56,24 +56,11 @@ var commitHashRe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var emptyHash = strings.Repeat("0", 40)
 
 func New(user, host, path string, key, hostKey []byte) (*Remote, error) {
-	signer, err := ssh.ParsePrivateKey(key)
+	c, err := ssh.DialKey(user, host, key, hostKey)
 	if err != nil {
-		return nil, fmt.Errorf("parse ssh key: %w", err)
+		return nil, err
 	}
-	expectedHostKey, _, _, _, err := ssh.ParseAuthorizedKey(hostKey)
-	if err != nil {
-		return nil, fmt.Errorf("parse host key: %w", err)
-	}
-	client, err := ssh.Dial("tcp", host+":22", &ssh.ClientConfig{
-		User:              user,
-		Auth:              []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback:   ssh.FixedHostKey(expectedHostKey),
-		HostKeyAlgorithms: []string{expectedHostKey.Type()},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("ssh dial: %w", err)
-	}
-	return &Remote{&SSH{client}, path}, nil
+	return &Remote{c, path}, nil
 }
 
 func NewGitHub(path string, key []byte) (*Remote, error) {
@@ -94,6 +81,7 @@ func PushGitHub(path, ref string, key []byte, f func(*Commit) error, kvs ...stri
 	if err != nil {
 		return err
 	}
+	defer r.Close()
 	c, err := r.NewCommit(ref, kvs...)
 	if err != nil {
 		return err
@@ -107,10 +95,7 @@ func PushGitHub(path, ref string, key []byte, f func(*Commit) error, kvs ...stri
 	}
 	log.Printf("git push: objects=%d parent-objects=%d size=%.2fmb",
 		len(c.Objects), len(c.Parent.Objects), float64(len(packData))/1e6)
-	if err := r.Push(ref, c, packData); err != nil {
-		return err
-	}
-	return nil
+	return r.Push(ref, c, packData)
 }
 
 func (r *Remote) NewCommit(parentHashOrRef string, kvs ...string) (*Commit, error) {
@@ -128,44 +113,66 @@ func (r *Remote) NewCommit(parentHashOrRef string, kvs ...string) (*Commit, erro
 	for i := 0; i+1 < len(kvs); i += 2 {
 		m[kvs[i]] = kvs[i+1]
 	}
-	objects, fs := map[string][]byte{}, map[string]any{}
+	objects, fs := map[string][]byte{}, map[string][2]string{}
 	return &Commit{emptyHash, m, objects, fs, parent}, nil
 }
 
-func (c *Commit) Add(path string, content []byte) (changed bool) {
+func (c *Commit) Add(path string, content []byte) {
+	c.AddMode(path, "100644", content)
+}
+
+func (c *Commit) AddMode(path, mode string, content []byte) {
 	blobHash, blobObject := hashObject("blob", content)
 	if _, unchanged := c.Parent.Objects[blobHash]; !unchanged {
-		c.Objects[blobHash], changed = blobObject, true
+		c.Objects[blobHash] = blobObject
 	}
-	lvl, parts := c.FS, strings.Split(strings.TrimLeft(path, "/"), "/")
-	for i, name := range parts {
-		if i == len(parts)-1 {
-			lvl[name] = blobHash
-		} else {
-			if _, ok := lvl[name]; !ok {
-				lvl[name] = map[string]any{}
-			}
-			lvl = lvl[name].(map[string]any)
+	c.FS[strings.TrimLeft(path, "/")] = [2]string{mode, blobHash}
+}
+
+func (c *Commit) AddDir(repoPrefix, dir string, skip func(string, fs.FileInfo) bool) error {
+	return filepath.WalkDir(dir, func(fsPath string, d fs.DirEntry, err error) error {
+		if os.IsNotExist(err) && fsPath == dir {
+			return nil
+		} else if err != nil || d.IsDir() {
+			return err
 		}
-	}
-	return changed
+		rel, err := filepath.Rel(dir, fsPath)
+		if err != nil {
+			return err
+		}
+		repoPath := filepath.ToSlash(filepath.Join(repoPrefix, rel))
+		if d.Type()&fs.ModeSymlink != 0 {
+			target, err := os.Readlink(fsPath)
+			if err != nil {
+				return err
+			}
+			c.AddMode(repoPath, "120000", []byte(target))
+		} else if info, err := d.Info(); err != nil {
+			return err
+		} else if info.Mode().IsRegular() && (skip == nil || !skip(fsPath, info)) {
+			bs, err := os.ReadFile(fsPath)
+			if err != nil {
+				return err
+			}
+			mode := "100644"
+			if info.Mode()&0111 != 0 {
+				mode = "100755"
+			}
+			c.AddMode(repoPath, mode, bs)
+		}
+		return nil
+	})
 }
 
 func (c *Commit) PackData(dir string) ([]byte, bool) {
 	fs := c.FS
 	if dir = strings.Trim(dir, "/"); dir != "" {
-		fs = cloneFS(c.Parent.FS)
-		current, dirFS, parts := fs, c.FS, strings.Split(dir, "/")
-		for i, lvl := range parts {
-			if i == len(parts)-1 {
-				current[lvl] = dirFS[lvl]
-			} else if lvlFS, ok := current[lvl].(map[string]any); ok {
-				dirFS, _ = dirFS[lvl].(map[string]any)
-				current = lvlFS
-			} else {
-				dirFS, _ = dirFS[lvl].(map[string]any)
-				current[lvl] = map[string]any{}
-				current = current[lvl].(map[string]any)
+		inDir := func(path string, _ [2]string) bool { return strings.HasPrefix(path, dir+"/") }
+		fs = maps.Clone(c.Parent.FS)
+		maps.DeleteFunc(fs, inDir)
+		for path, e := range c.FS {
+			if inDir(path, e) {
+				fs[path] = e
 			}
 		}
 	}
@@ -206,19 +213,25 @@ func (c *Commit) PackData(dir string) ([]byte, bool) {
 	return w.Bytes(), isEmpty
 }
 
-func (c *Commit) buildTree(fs map[string]any) string {
-	tree := []byte{}
-	for _, name := range slices.Sorted(maps.Keys(fs)) {
-		v, entry := fs[name], []byte{}
-		if dir, ok := v.(map[string]any); ok {
-			subTreeHash := c.buildTree(dir)
-			hashBytes, _ := hex.DecodeString(subTreeHash)
-			entry = append([]byte(fmt.Sprintf("40000 %s\x00", name)), hashBytes...)
-		} else if s, ok := v.(string); ok {
-			hashBytes, _ := hex.DecodeString(s)
-			entry = append([]byte(fmt.Sprintf("100644 %s\x00", name)), hashBytes...)
+func (c *Commit) buildTree(fs map[string][2]string) string {
+	entries, dirs := map[string][2]string{}, map[string]map[string][2]string{}
+	for path, e := range fs {
+		if dir, rest, ok := strings.Cut(path, "/"); !ok {
+			entries[path] = e
+		} else if dirs[dir] == nil {
+			dirs[dir] = map[string][2]string{rest: e}
+		} else {
+			dirs[dir][rest] = e
 		}
-		tree = append(tree, entry...)
+	}
+	for dir, fs := range dirs {
+		entries[dir+"/"] = [2]string{"40000", c.buildTree(fs)}
+	}
+	tree := []byte{}
+	for _, key := range slices.Sorted(maps.Keys(entries)) {
+		hashBytes, _ := hex.DecodeString(entries[key][1])
+		entry := fmt.Sprintf("%s %s\x00", entries[key][0], strings.TrimSuffix(key, "/"))
+		tree = append(append(tree, entry...), hashBytes...)
 	}
 	treeHash, treeObject := hashObject("tree", tree)
 	if _, unchanged := c.Parent.Objects[treeHash]; !unchanged {
@@ -245,7 +258,7 @@ func (r *Remote) Push(ref string, c *Commit, packData []byte) error {
 		return fmt.Errorf("close stdin: %w", err)
 	} else if bs, err := io.ReadAll(stdout); err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
-	} else if !bytes.Contains(bs, []byte("unpack ok")) {
+	} else if !bytes.Contains(bs, []byte("ok "+ref)) {
 		return fmt.Errorf("failed to push: %q", bs)
 	}
 	return nil
@@ -260,7 +273,7 @@ func (r *Remote) ListRemote() (map[string]string, error) {
 	defer stdout.Close()
 	refs := make(map[string]string)
 	for {
-		line, err := r.readPktLine(stdout)
+		line, err := ReadPktLine(stdout)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read pkt line: %w", err)
 		} else if line == nil {
@@ -290,7 +303,7 @@ func (r *Remote) Fetch(hashOrRef string) (*Commit, error) {
 	}
 	if hash == emptyHash {
 		meta, objects := map[string]string{}, map[string][]byte{}
-		return &Commit{hash, meta, objects, map[string]any{}, nil}, nil
+		return &Commit{hash, meta, objects, map[string][2]string{}, nil}, nil
 	}
 	stdin, stdout, err := r.Exec("git-upload-pack "+r.Repo,
 		"GIT_PROTOCOL", "version=2")
@@ -299,7 +312,7 @@ func (r *Remote) Fetch(hashOrRef string) (*Commit, error) {
 	}
 	defer stdout.Close()
 	for {
-		if line, err := r.readPktLine(stdout); err != nil {
+		if line, err := ReadPktLine(stdout); err != nil {
 			return nil, fmt.Errorf("failed to read server capabilities: %w", err)
 		} else if line == nil {
 			break
@@ -321,7 +334,7 @@ func (r *Remote) Fetch(hashOrRef string) (*Commit, error) {
 		return nil, fmt.Errorf("failed to close stdin: %w", err)
 	}
 	for {
-		line, err := r.readPktLine(stdout)
+		line, err := ReadPktLine(stdout)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read packfile header: %w", err)
 		} else if line == nil {
@@ -332,7 +345,7 @@ func (r *Remote) Fetch(hashOrRef string) (*Commit, error) {
 	}
 	packData := &bytes.Buffer{}
 	for {
-		line, err := r.readPktLine(stdout)
+		line, err := ReadPktLine(stdout)
 		if err == io.EOF || line == nil {
 			break
 		} else if err != nil {
@@ -359,12 +372,11 @@ func (r *Remote) Fetch(hashOrRef string) (*Commit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse commit: %w", err)
 	}
-	c.FS = c.expandTreeBlobs(c.Objects[c.Meta["tree"]])
+	c.expandTreeBlobs("", c.Objects[c.Meta["tree"]])
 	return c, nil
 }
 
-func (c *Commit) expandTreeBlobs(bs []byte) map[string]any {
-	fs := map[string]any{}
+func (c *Commit) expandTreeBlobs(prefix string, bs []byte) {
 	// expand blobs in subdirectories to allow detecting existing unchanged blobs in Add
 	for len(bs) > 0 {
 		// https://git-scm.com/book/en/v2/Git-Internals-Git-Objects
@@ -374,33 +386,13 @@ func (c *Commit) expandTreeBlobs(bs []byte) map[string]any {
 		if len(rest) < 20 {
 			break
 		} else if hash := hex.EncodeToString(rest[:20]); string(mode) == "40000" {
-			fs[string(name)] = c.expandTreeBlobs(c.Objects[hash])
+			c.expandTreeBlobs(prefix+string(name)+"/", c.Objects[hash])
 		} else {
 			c.Objects[hash] = nil
-			fs[string(name)] = hash
+			c.FS[prefix+string(name)] = [2]string{string(mode), hash}
 		}
 		bs = rest[20:]
 	}
-	return fs
-}
-
-func (c *Commit) parseTree(treeHash string) map[string]any {
-	fs := map[string]any{}
-	for bs := c.Objects[treeHash]; len(bs) > 0; {
-		mode, rest, _ := bytes.Cut(bs, []byte{' '})
-		name, rest, _ := bytes.Cut(rest, []byte{'\x00'})
-		if len(rest) < 20 {
-			break
-		}
-		hash := hex.EncodeToString(rest[:20])
-		if string(mode) == "40000" {
-			fs[string(name)] = c.parseTree(hash)
-		} else {
-			fs[string(name)] = hash
-		}
-		bs = rest[20:]
-	}
-	return fs
 }
 
 func (r *Remote) parsePack(data []byte) (map[string][]byte, error) {
@@ -465,10 +457,10 @@ func (r *Remote) parseCommit(hash string, objects map[string][]byte) (*Commit, e
 		k, v, _ := strings.Cut(s.Text(), " ")
 		m[k] = v
 	}
-	return &Commit{hash, m, objects, map[string]any{}, nil}, nil
+	return &Commit{hash, m, objects, map[string][2]string{}, nil}, nil
 }
 
-func (r *Remote) readPktLine(in io.Reader) ([]byte, error) {
+func ReadPktLine(in io.Reader) ([]byte, error) {
 	lbs := make([]byte, 4)
 	if _, err := io.ReadFull(in, lbs); err != nil {
 		if err == io.EOF {
@@ -489,29 +481,6 @@ func (r *Remote) readPktLine(in io.Reader) ([]byte, error) {
 		return nil, fmt.Errorf("failed to read payload: %w", err)
 	}
 	return bs, nil
-}
-
-func (c *SSH) Exec(cmd string, env ...string) (io.WriteCloser, io.ReadCloser, error) {
-	session, err := c.NewSession()
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create session: %w", err)
-	} else if len(env)%2 != 0 {
-		return nil, nil, fmt.Errorf("env kv pairs mismatched: %v", env)
-	}
-	for i := 0; i+1 < len(env); i += 2 {
-		session.Setenv(env[i], env[i+1])
-	}
-	stdin, err := session.StdinPipe()
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open stdin: %w", err)
-	}
-	stdout, err := session.StdoutPipe()
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open stdout: %w", err)
-	} else if err := session.Start(cmd); err != nil {
-		return nil, nil, fmt.Errorf("failed to start session: %w", err)
-	}
-	return stdin, &readCloser{stdout, session.Close}, nil
 }
 
 func (s *Shell) Exec(cmd string, env ...string) (io.WriteCloser, io.ReadCloser, error) {
@@ -556,14 +525,4 @@ func hashObject(objType string, content []byte) (string, []byte) {
 	object := append([]byte(fmt.Sprintf("%s %d\x00", objType, len(content))), content...)
 	hash := sha1.Sum(object)
 	return hex.EncodeToString(hash[:]), object
-}
-
-func cloneFS(fs map[string]any) map[string]any {
-	fs = maps.Clone(fs)
-	for k, v := range fs {
-		if subFS, ok := v.(map[string]any); ok {
-			fs[k] = cloneFS(subFS)
-		}
-	}
-	return fs
 }

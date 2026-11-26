@@ -37,15 +37,15 @@ func TestGit(t *testing.T) {
 	}
 
 	// Unchanged should not be added
-	if changed := c.Add("README.md", []byte("hello world")); changed {
+	c.Add("README.md", []byte("hello world"))
+	if len(c.Objects) != 0 {
 		t.Fatalf("Unexpectedly treated as changed")
 	} else if _, isEmpty := c.PackData("/"); !isEmpty {
 		t.Fatalf("Unexpectedly reported not empty")
 	}
 	// Changed files should be added and pushed correctly
-	if changed := c.Add("NOTES.md", []byte("hello world!!!")); !changed {
-		t.Fatalf("Unexpectedly treated as unchanged")
-	} else if packData, isEmpty := c.PackData("/"); isEmpty {
+	c.Add("NOTES.md", []byte("hello world!!!"))
+	if packData, isEmpty := c.PackData("/"); isEmpty {
 		t.Fatalf("Unexpectedly reported empty")
 	} else if err := r.Push("main", c, packData); err != nil {
 		t.Fatalf("Failed to push: %v", err)
@@ -61,24 +61,80 @@ func TestPushDir(t *testing.T) {
 		"README.md":     "in /",
 		"foo/README.md": "in /foo",
 	})
+	if err := os.Symlink("README.md", filepath.Join(workDirSub, "LINK.md")); err != nil {
+		t.Fatalf("Failed to create symlink: %v", err)
+	}
+	run(t, workDirSub, `git add . -A && git commit -m "link"`)
+
 	rSub := &Remote{Client: &Shell{gitDirSub}, Repo: gitDirSub}
 	cSub, err := rSub.NewCommit("main")
 	if err != nil {
 		t.Fatalf("NewCommit failed: %v", err)
 	}
 	cSub.Add("bar/README.md", []byte("in /bar"))
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "target.txt"), []byte("target"), 0644); err != nil {
+		t.Fatalf("Failed to create target: %v", err)
+	} else if err := os.Symlink("target.txt", filepath.Join(src, "link.txt")); err != nil {
+		t.Fatalf("Failed to create symlink: %v", err)
+	} else if err := cSub.AddDir("bar/links", src, nil); err != nil {
+		t.Fatalf("AddDir failed: %v", err)
+	}
 	packDataBarOnly, isEmpty := cSub.PackData("bar")
 	if isEmpty {
 		t.Fatalf("PackData('bar') unexpectedly empty")
 	} else if err := rSub.Push("main", cSub, packDataBarOnly); err != nil {
 		t.Fatalf("Push failed: %v", err)
 	}
+	run(t, workDirSub, `git reset --hard`)
+	if target, err := os.Readlink(filepath.Join(workDirSub, "LINK.md")); err != nil || target != "README.md" {
+		t.Fatalf("Mismatched parent symlink: %q, %v", target, err)
+	}
+	if target, err := os.Readlink(filepath.Join(workDirSub, "bar/links/link.txt")); err != nil || target != "target.txt" {
+		t.Fatalf("Mismatched added symlink: %q, %v", target, err)
+	}
 	assertRepo(t, workDirSub, map[string]string{
 		// everythting outside bar/ is preserved from the parent commit
-		"README.md":     "in /",
-		"foo/README.md": "in /foo",
-		"bar/README.md": "in /bar",
+		"README.md":            "in /",
+		"LINK.md":              "in /",
+		"foo/README.md":        "in /foo",
+		"bar/README.md":        "in /bar",
+		"bar/links/target.txt": "target",
+		"bar/links/link.txt":   "target",
 	})
+}
+
+func TestTreeOrder(t *testing.T) {
+	workDir, gitDir := initRepo(t, map[string]string{"README.md": "hello"})
+	run(t, workDir, `git config receive.fsckObjects true && git config receive.unpackLimit 1`)
+	r := &Remote{Client: &Shell{gitDir}, Repo: gitDir}
+	c, err := r.NewCommit("main")
+	if err != nil {
+		t.Fatalf("NewCommit failed: %v", err)
+	}
+	c.Add("foo/bar", []byte("in dir"))
+	c.Add("foo.yaml", []byte("next to dir"))
+	c.Add("foo-bar", []byte("next to dir"))
+	c.Add("foo0", []byte("after dir"))
+	packData, _ := c.PackData("/")
+	if err := r.Push("main", c, packData); err != nil {
+		t.Fatalf("Push failed: %v", err)
+	}
+}
+
+func TestPushRejected(t *testing.T) {
+	workDir, gitDir := initRepo(t, map[string]string{"README.md": "hello"})
+	run(t, workDir, `printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-receive && chmod +x .git/hooks/pre-receive`)
+	r := &Remote{Client: &Shell{gitDir}, Repo: gitDir}
+	c, err := r.NewCommit("main")
+	if err != nil {
+		t.Fatalf("NewCommit failed: %v", err)
+	}
+	c.Add("foo", []byte("foo"))
+	packData, _ := c.PackData("/")
+	if err := r.Push("main", c, packData); err == nil {
+		t.Fatalf("Push unexpectedly succeeded")
+	}
 }
 
 func TestPushGitHub(t *testing.T) {
