@@ -1,16 +1,15 @@
 package ops
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
-
-	"log/slog"
-
-	"golang.org/x/sync/errgroup"
 )
 
 type O []Flusher
@@ -40,11 +39,12 @@ func (o O) Shutdown(timeout time.Duration) {
 }
 
 func (o O) Flush(c *http.Client) error {
-	g := &errgroup.Group{}
-	for _, f := range o {
-		g.Go(func() error { return f.Flush(c) })
+	wg, errs := sync.WaitGroup{}, make([]error, len(o))
+	for i, f := range o {
+		wg.Go(func() { errs[i] = f.Flush(c) })
 	}
-	return g.Wait()
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func Auto(name string, d time.Duration) O {
