@@ -12,14 +12,14 @@ func (p point) Y() float64 { return p.y }
 
 func TestQuadTree(t *testing.T) {
 	t.Run("not configured", func(t *testing.T) {
-		q := QuadTree{}
+		q := QuadTree[point]{}
 		if err := q.Insert(point{}); err == nil || !strings.Contains(err.Error(), "must be instantiated") {
 			t.Fatal("should error on insert if instantiated incorrectly", err)
 		}
 	})
 
 	t.Run("out of range", func(t *testing.T) {
-		q := QuadTree{Config: Config{10, 10}, Area: Area{-10, -10, 10, 10}}
+		q := QuadTree[point]{Config: Config{10, 10}, Area: Area{-10, -10, 10, 10}}
 		if err := q.Insert(point{-20, -20}); err == nil || !strings.Contains(err.Error(), "does not contain") {
 			t.Errorf("should error on insert if point is outside of quad tree")
 			return
@@ -27,7 +27,7 @@ func TestQuadTree(t *testing.T) {
 	})
 
 	t.Run("find", func(t *testing.T) {
-		q, count := QuadTree{Config: Config{10, 10}, Area: Area{-10, -10, 10, 10}}, 0
+		q, count := QuadTree[point]{Config: Config{10, 10}, Area: Area{-10, -10, 10, 10}}, 0
 		for x := -10.0; x < 10; x++ {
 			for y := -10.0; y < 10; y++ {
 				count++

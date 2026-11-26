@@ -27,8 +27,8 @@ func (r *R) Uint32() uint32 {
 	return r.ByteOrder.Uint32(r.Bytes(4))
 }
 
-func (r *R) Uint64() uint32 {
-	return r.ByteOrder.Uint32(r.Bytes(8))
+func (r *R) Uint64() uint64 {
+	return r.ByteOrder.Uint64(r.Bytes(8))
 }
 
 func (r *R) Bytes(n int) []byte {
@@ -42,7 +42,7 @@ func (r *R) Bytes(n int) []byte {
 func (r *R) Varint() (uint64, int64) {
 	b := r.Bytes(1)
 	v, l := uint64(b[0]), bits.LeadingZeros8(uint8(b[0]))
-	for i := 0; i < l; i++ {
+	for range l {
 		v = (v << 8) | uint64(r.Bytes(1)[0])
 	}
 	return v, int64(l + 1)

@@ -65,9 +65,6 @@ func scrapePage(dir, url string) error {
 	if err := os.MkdirAll(filepath.Dir(filename), os.ModePerm); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filename); err == nil {
-		return nil
-	}
 	doc, err := soup.Load(http.DefaultClient, url)
 	if err != nil {
 		return err

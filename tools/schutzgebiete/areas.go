@@ -21,10 +21,7 @@ func protectedAreas(dir string) error {
 		UserAgent:  "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0",
 		RetryCount: 5,
 	}
-	c, err := t.Client()
-	if err != nil {
-		return err
-	}
+	c := t.Client()
 	baseURL := "https://geodienste.bfn.de/ogc/wfs/schutzgebiet?SERVICE=WFS&VERSION=2.0.0"
 	r, err := c.Get(baseURL + "&Request=GetCapabilities")
 	if err != nil {
