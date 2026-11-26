@@ -1,0 +1,7 @@
+code_block_with_blank_line: |
+  // initialize
+
+  start()
+markup_block_with_tags: |
+  <section>
+  </section>

@@ -2,6 +2,7 @@ package jml
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -34,8 +35,6 @@ type JML struct{ V any }
 
 const digits = "0123456789"
 
-var multilineStringEsc = strings.NewReplacer("\n", "\\n", `"`, `\"`).Replace
-
 func (j *JML) MarshalText() ([]byte, error) { return Marshal(j.V) }
 
 func Unmarshal(jml []byte, v interface{}) error {
@@ -53,11 +52,13 @@ func Unmarshal(jml []byte, v interface{}) error {
 }
 
 func Marshal(v interface{}) ([]byte, error) {
-	bs, err := json.Marshal(v)
-	if err != nil {
+	w := &strings.Builder{}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return nil, err
 	}
-	jl := jsonLexer{lexer{in: string(bs)}}
+	jl := jsonLexer{lexer{in: strings.TrimSuffix(w.String(), "\n")}}
 	for f := jl.lexSpace; f != nil; {
 		f = f()
 	}
@@ -95,9 +96,13 @@ func (j *jsonLexer) lexStringOrKey() lexFn {
 		} else if c == '"' && j.peek() == ':' {
 			j.next()
 			return j.emit("key", j.value(), j.lexSpace)
-		} else if c == '"' && strings.Contains(j.value(), `\n`) {
-			return j.emit("multiline-string", j.value(), j.lexSpace)
 		} else if c == '"' {
+			s := ""
+			if err := json.Unmarshal([]byte(j.value()), &s); err != nil {
+				return j.errorf("%v", err)
+			} else if strings.Contains(s, "\n") {
+				return j.emit("multiline-string", j.value(), j.lexSpace)
+			}
 			return j.emit("string", j.value(), j.lexSpace)
 		}
 	}
@@ -128,6 +133,10 @@ func (j *jsonMarshaler) marshalValue() error {
 	case "symbol", "number":
 		return j.write(t.v)
 	case "string":
+		if t.v[0] == '\'' {
+			bs, err := json.Marshal(t.v[1 : len(t.v)-1])
+			return errors.Join(err, j.write(string(bs)))
+		}
 		return j.write(`"`, t.v[1:len(t.v)-1], `"`)
 	default:
 		return fmt.Errorf("%v", t)
@@ -220,29 +229,35 @@ func (j *jmlLexer) lexString() lexFn {
 }
 
 func (j *jmlLexer) lexMultiLineString() lexFn {
-	lines, lvl := []string{}, j.lvl
+	lines, indent := []string{}, -1
 	if c := j.acceptWhile(func(r rune) bool { return r != '\n' }, -1); c != 0 {
 		return j.errorf("multiline string with content on | line")
 	}
 	j.next()
-	for {
-		c := j.acceptWhile(func(r rune) bool { return r != '\n' }, -1)
-		rl := j.in[j.i-c : j.i]
-		j.next()
-		if tl := strings.TrimLeftFunc(rl, unicode.IsSpace); rl == "" && j.i < len(j.in) {
-			lines = append(lines, rl)
-		} else if len(rl)-len(tl) >= lvl {
-			lines = append(lines, rl[lvl:])
-		} else if j.i >= len(j.in) {
+	for done := false; !done; {
+		start := j.i
+		j.acceptWhile(func(r rune) bool { return r != '\n' }, -1)
+		rl := j.in[start:j.i]
+		done = j.next() == -1
+		if rl == "" && done {
 			break
+		} else if tl := strings.TrimLeftFunc(rl, unicode.IsSpace); rl == "" && j.i < len(j.in) {
+			lines = append(lines, rl)
+		} else if n := len(rl) - len(tl); indent == -1 {
+			indent = n
+			lines = append(lines, rl[indent:])
+		} else if n >= indent {
+			lines = append(lines, rl[indent:])
 		} else {
-			j.i -= c + 2
+			j.i = max(start-1, 0)
 			break
 		}
 	}
-
-	v := `"` + multilineStringEsc(strings.Join(lines, "\n")) + `"`
-	return j.emit("string", v, j.lexSpace)
+	bs, err := json.Marshal(strings.Join(lines, "\n"))
+	if err != nil {
+		return j.errorf("string: %v", err)
+	}
+	return j.emit("string", string(bs), j.lexSpace)
 }
 
 func (j *jmlLexer) lexComment() lexFn {
@@ -281,7 +296,11 @@ func (j *jmlMarshaler) marshalValue(lvl int) error {
 }
 
 func (j *jmlMarshaler) marshalMultilineString(t token, lvl int) error {
-	lines, indent := strings.Split(t.v[1:len(t.v)-1], `\n`), strings.Repeat(" ", lvl)
+	s := ""
+	if err := json.Unmarshal([]byte(t.v), &s); err != nil {
+		return err
+	}
+	lines, indent := strings.Split(s, "\n"), strings.Repeat(" ", lvl)
 	return j.write("|\n", indent, strings.Join(lines, "\n"+indent))
 }
 

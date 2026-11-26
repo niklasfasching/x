@@ -33,6 +33,49 @@
     - null
 </noscript>
 
+<script type="application/json" name="complex-html/json">
+  {
+    "HTML": "\u003c!DOCTYPE html\u003e
+  	\u003chtml lang=en\u003e
+  	  \u003chead\u003e
+  	    \u003cmeta charset=utf-8\u003e
+  	    \u003cmeta name=viewport content=\"width=device-width, initial-scale=1\"\u003e
+  	  \u003c/head\u003e
+  	  \u003cbody\u003e
+  	    \u003cscript type=\"module\"\u003e
+  	      class App {
+  	        async init() {
+  	          $('loading-screen').style.display = 'none';
+  	        }
+  	      }
+  	      window.app = new App();
+  	    \u003c/script\u003e
+  	  \u003c/body\u003e
+  	\u003c/html\u003e"
+  }
+</script>
+
+<noscript name="complex-html/jml">
+  HTML: |
+    <!DOCTYPE html>
+    <html lang=en>
+      <head>
+        <meta charset=utf-8>
+        <meta name=viewport content="width=device-width, initial-scale=1">
+      </head>
+      <body>
+        <script type="module">
+          class App {
+            async init() {
+              $('loading-screen').style.display = 'none';
+            }
+          }
+          window.app = new App();
+        </script>
+      </body>
+    </html>
+</noscript>
+
 <script type="application/json" name="end-multiline/json">
   {
     "foo": "document ending in multiline string
@@ -51,6 +94,28 @@
 <script type="application/json" name="error/json">
   jml unmarshal: remainder: [{number 1 17 2}]
 </script>
+
+<script type="application/json" name="escaped-newlines/json">
+  {
+    "block_newlines": "first
+  	second
+  	third",
+    "escaped_backslash_n": "A\\\
+  	B",
+    "literal_newline_escapes": "first\
+  	second\
+  	third"
+  }
+</script>
+
+<noscript name="escaped-newlines/jml">
+  block_newlines: |
+    first
+    second
+    third
+  escaped_backslash_n: "A\\\\nB"
+  literal_newline_escapes: "first\\nsecond\\nthird"
+</noscript>
 
 <script type="application/json" name="misc/json">
   [
@@ -83,6 +148,48 @@
     000: "number only key"
     key with spaces: "yolo"
   - 42key_starting_with_number: null
+</noscript>
+
+<script type="application/json" name="multiline-code-and-markup/json">
+  {
+    "code_block_with_blank_line": "// initialize
+  	
+  	start()",
+    "markup_block_with_tags": "\u003csection\u003e
+  	\u003c/section\u003e"
+  }
+</script>
+
+<noscript name="multiline-code-and-markup/jml">
+  code_block_with_blank_line: |
+    // initialize
+    
+    start()
+  markup_block_with_tags: |
+    <section>
+    </section>
+</noscript>
+
+<script type="application/json" name="multiline-order/json">
+  {
+    "first": {
+      "k": "v",
+      "multiline": "foobar"
+    },
+    "second": {
+      "k": "v",
+      "multiline": "foobar"
+    }
+  }
+</script>
+
+<noscript name="multiline-order/jml">
+  first: 
+    k: "v"
+    multiline: "foobar"
+  second: 
+    k: "v"
+    multiline: "foobar"
 </noscript>
 
 <script type="application/json" name="next/json">
@@ -124,7 +231,21 @@
       
       bar
       
-      \"quotes\"
+      "quotes"
       
       baz
+</noscript>
+
+<script type="application/json" name="single-quoted-string/json">
+  {
+    "path": "C:\\path\\work",
+    "quoted": "say \"hello\"",
+    "template": "{{ call \"x\" }}"
+  }
+</script>
+
+<noscript name="single-quoted-string/jml">
+  path: "C:\\path\\work"
+  quoted: "say \"hello\""
+  template: "{{ call \"x\" }}"
 </noscript>

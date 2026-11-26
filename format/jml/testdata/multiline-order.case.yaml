@@ -1,0 +1,8 @@
+first:
+  k: 'v'
+  multiline: |
+    foobar
+second:
+  multiline: |
+    foobar
+  k: 'v'

@@ -1,0 +1,6 @@
+literal_newline_escapes: "first\\nsecond\\nthird"
+block_newlines: |
+  first
+  second
+  third
+escaped_backslash_n: "A\\\\nB"

@@ -2,11 +2,8 @@ package snap
 
 import (
 	"encoding/json"
-	"strconv"
-	"strings"
 	"testing"
 
-	"github.com/niklasfasching/x/format/jml"
 	"golang.org/x/exp/slices"
 )
 
@@ -87,23 +84,4 @@ func TestCasesSnap(t *testing.T) {
 		slices.Reverse(vs)
 		NewNamed(t, ".json").Snap(t, vs)
 	})
-}
-
-func TestDiff(t *testing.T) {
-	s, join := New(t), func(xs ...int) (s string) {
-		for _, x := range xs {
-			s += strconv.Itoa(x) + "\n"
-		}
-		return strings.TrimSpace(s)
-	}
-	run := func(k, a, b string) {
-		t.Run(k, func(t *testing.T) {
-			d, eq := Diff(a, b, "\n").Render(false, nil)
-			s.Snap(t, &jml.JML{V: map[string]any{"a": a, "b": b, "diff": d, "eq": eq}})
-		})
-	}
-	run("insert", join(1, 2, 3, 3), join(1, 2, 3, 6, 3))
-	run("delete", join(1, 2, 3, 3), join(1, 3, 3))
-	run("replace", join(1, 2, 3, 3), join(4, 5, 6))
-	run("complex", join(1, 2, 3, 3), join(4, 1, 2, 5, 3, 6, 3))
 }

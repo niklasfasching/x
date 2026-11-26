@@ -1,0 +1,3 @@
+quoted: 'say "hello"'
+path: 'C:\path\work'
+template: '{{ call "x" }}'

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/niklasfasching/x/format/delta"
 	"golang.org/x/net/html"
 )
 
@@ -31,6 +32,7 @@ type HTML string
 
 var updateSnaps = flag.Bool("snap", false, "update testdata/*.snap")
 var snappers = map[*testing.T]*S{}
+var cleared = false
 var jsonSpaceReplacer = strings.NewReplacer("\\n", "\n\t", "\\t", "\t")
 var jsonSpaceUnreplacer = strings.NewReplacer("\n\t", "\\n", "\t", "\\t")
 
@@ -58,7 +60,8 @@ func New(t *testing.T, exts ...string) *S {
 
 func NewNamed(t *testing.T, name string) *S {
 	t.Helper()
-	if DoUpdate() && len(snappers) == 0 {
+	if DoUpdate() && !cleared {
+		cleared = true
 		if err := ClearSnaps(); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +114,7 @@ func (s *S) Snap(t *testing.T, v any) {
 	t.Helper()
 	x := s.Marshal(t, v)
 	if expected := s.Expected[x.K]; !DoUpdate() && x.V != expected {
-		d, _ := Diff(expected, x.V, "\n").Render(true, nil)
+		d, _ := delta.Diff(expected, x.V, "\n").Render(true, nil)
 		t.Log("\n" + d)
 		t.Cleanup(func() { t.Fatalf("Failed: %q", t.Name()) })
 	}
