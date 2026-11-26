@@ -8,6 +8,7 @@ import (
 	"crypto/rc4"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -751,3 +753,52 @@ func toArr(v any) (a arr) { a, _ = v.(arr); return }
 func toI(v any) int       { return int(toF(v)) }
 func toF(v any) float64   { f, _ := v.(float64); return f }
 func toS(v any) string    { s, _ := v.(string); return s }
+
+func LocateQuote(pages [][]Run, quote string) (int, []Run, error) {
+	letter := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+	type at struct {
+		r    rune
+		run  *Run
+		i, n int
+	}
+	q, page, found, matches := slices.DeleteFunc([]rune(quote), func(r rune) bool { return !letter(r) }),
+		0, []at{}, 0
+	if len(q) == 0 {
+		return 0, nil, errors.New("empty quote")
+	}
+	for p, runs := range pages {
+		ats := []at{}
+		for j := range runs {
+			rs := []rune(runs[j].Text)
+			for i, r := range rs {
+				if letter(r) {
+					ats = append(ats, at{r, &runs[j], i, len(rs)})
+				}
+			}
+		}
+		for i := 0; i+len(q) <= len(ats); i++ {
+			if slices.EqualFunc(ats[i:i+len(q)], q, func(a at, r rune) bool { return a.r == r }) {
+				page, found, matches = p, ats[i:i+len(q)], matches+1
+			}
+		}
+	}
+	if matches != 1 {
+		return 0, nil, fmt.Errorf("%d matches", matches)
+	}
+	boxes, start := []Run{}, 0
+	for k, a := range found {
+		if k+1 < len(found) && found[k+1].run == a.run {
+			continue
+		}
+		i0, l := found[start].i, len(boxes)-1
+		b := Run{X: a.run.X + a.run.W*float64(i0)/float64(a.n), Y: a.run.Y,
+			W: a.run.W * float64(a.i+1-i0) / float64(a.n), H: a.run.H}
+		if start = k + 1; l >= 0 && math.Abs(boxes[l].Y-b.Y) < b.H/2 {
+			x := min(boxes[l].X, b.X)
+			boxes[l].X, boxes[l].W = x, max(boxes[l].X+boxes[l].W, b.X+b.W)-x
+		} else {
+			boxes = append(boxes, b)
+		}
+	}
+	return page + 1, boxes, nil
+}
