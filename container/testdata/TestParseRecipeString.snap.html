@@ -1,0 +1,9 @@
+<script type="application/json" name="0">
+  "
+  	      FROM alpine:latest
+  	      RUN apk add go
+  	      COPY . /src
+  	      RUN go build -o /main /src
+  	      CMD /main
+  	    "
+</script>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,9 +37,10 @@ func NewDockerRegistry(c *http.Client) Registry {
 	}
 }
 
-func (r *Registry) Pull(image, dir string) (bool, error) {
+func (r *Registry) Pull(image, dir string, force bool) (bool, error) {
 	imageFile, now := filepath.Join(dir, LayerInfoFile), time.Now()
-	if f, err := os.Stat(imageFile); err == nil && (now.Sub(f.ModTime()) < r.TTL || r.TTL == -1) {
+	if f, err := os.Stat(imageFile); err == nil && !force &&
+		(now.Sub(f.ModTime()) < r.TTL || r.TTL == -1) {
 		return false, nil
 	}
 	ps := strings.SplitN(image, ":", 2)
@@ -58,15 +60,16 @@ func (r *Registry) Pull(image, dir string) (bool, error) {
 }
 
 func (r *Registry) Download(token, repo, dir, imageFile string, ls []Layer) (bool, error) {
-	if imageBS, err := json.MarshalIndent(ls, "", "  "); err != nil {
+	imageBS, err := json.MarshalIndent(ls, "", "  ")
+	if err != nil {
 		return false, err
 	} else if bs, _ := os.ReadFile(imageFile); string(bs) == string(imageBS) {
 		return false, nil
-	} else if err := os.RemoveAll(dir); err != nil {
+	}
+	log.Printf("pull %s [%s]", repo, filepath.Base(dir))
+	if err := os.RemoveAll(dir); err != nil {
 		return false, err
 	} else if err := os.MkdirAll(dir, 0755); err != nil {
-		return false, err
-	} else if err := os.WriteFile(imageFile, imageBS, 0644); err != nil {
 		return false, err
 	}
 	for _, l := range ls {
@@ -78,7 +81,7 @@ func (r *Registry) Download(token, repo, dir, imageFile string, ls []Layer) (boo
 			return false, err
 		}
 	}
-	return true, nil
+	return true, os.WriteFile(imageFile, imageBS, 0644)
 }
 
 func (r *Registry) Extract(dir string, rc io.ReadCloser) error {
@@ -98,7 +101,7 @@ func (r *Registry) Extract(dir string, rc io.ReadCloser) error {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.Mkdir(j(dir, h.Name), 0755); err != nil {
+			if err := os.MkdirAll(j(dir, h.Name), 0755); err != nil {
 				return err
 			}
 		case tar.TypeReg:

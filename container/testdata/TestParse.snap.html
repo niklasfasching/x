@@ -1,12 +1,19 @@
 <script type="application/json" name="0">
   {
-    "BaseID": "19a0a084b9b98c04a22f4cac4a949148eb595a0350ba65e52e51eac3fb8b2c7c",
+    "BaseID": "08354137b2649a41",
     "Base": "ubuntu:24.04",
-    "Exec": "cowsay",
-    "CtxDir": ".",
+    "CtxDir": "/ctx",
+    "CMD": {
+      "ID": "",
+      "K": "CMD",
+      "V": "cowsay",
+      "WorkDir": "/",
+      "Env": [],
+      "Mounts": []
+    },
     "Layers": [
       {
-        "ID": "c1673bbb543031d355ca55d58bee3d23996afc0eff7437052a051d06a9676fe9",
+        "ID": "cd52da8024f6a4a9",
         "K": "RUN",
         "V": "apt-get install -y cowsay",
         "WorkDir": "/",
@@ -14,13 +21,17 @@
         "Mounts": []
       },
       {
-        "ID": "08a14a7582b1c635acf46a014b81eea86f252e10c6bdb72e5bdbdc2cf04d6200",
+        "ID": "cc00e13b81b6781e",
         "K": "COPY",
         "V": ". .",
         "WorkDir": "/",
         "Env": [],
         "Mounts": []
       }
+    ],
+    "Exposes": null,
+    "Labels": [
+      "mail"
     ]
   }
 </script>

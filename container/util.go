@@ -11,28 +11,22 @@ import (
 	"syscall"
 )
 
-func overlay(lowerDir, dstDir, upperDir, workDir string) func() error {
+func overlay(lowerDir, dstDir, upperDir, workDir string) {
 	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lowerDir, upperDir, workDir)
-	return mount("", dstDir, "overlay", 0, opts)
+	mount("", dstDir, "overlay", 0, opts)
 }
 
-func mount(srcPath, dstPath, fsType string, flags uintptr, data string) func() error {
+func mount(srcPath, dstPath, fsType string, flags uintptr, data string) {
 	try(syscall.Mount(srcPath, dstPath, fsType, flags, data),
 		"mount: failed to mount %q:%q %q %v %q", srcPath, dstPath, fsType, flags, data)
-	return func() error {
-		if err := syscall.Unmount(dstPath, syscall.MNT_DETACH); err != nil {
-			return fmt.Errorf("unmount: %q %q %q: %w", srcPath, dstPath, fsType, err)
-		}
-		return nil
-	}
 }
 
-func touch(parts ...string) string {
+func touch(mode os.FileMode, parts ...string) string {
 	path := filepath.Join(parts...)
 	if _, err := os.Stat(path); err == nil {
 		return path
 	}
-	try(os.WriteFile(path, nil, 0644), "failed to touch %q", path)
+	try(os.WriteFile(path, nil, mode), "failed to touch %q", path)
 	return path
 }
 
@@ -42,61 +36,37 @@ func mkdir(parts ...string) string {
 	return dir
 }
 
-func copyDir(srcDir, dstDir string) {
-	srcDir, dstDir = filepath.Clean(srcDir), filepath.Clean(dstDir)
-	info, err := os.Stat(srcDir)
-	if err != nil {
-		panic(err)
-	} else if !info.IsDir() {
-		panic(fmt.Errorf("not a directory: %q", srcDir))
-	} else if err := os.MkdirAll(dstDir, info.Mode()); err != nil {
-		panic(err)
-	}
-	fs, err := os.ReadDir(srcDir)
-	if err != nil {
-		panic(err)
-	}
-	for _, f := range fs {
-		srcPath := filepath.Join(srcDir, f.Name())
-		dstPath := filepath.Join(dstDir, f.Name())
-		if f.IsDir() {
-			copyDir(srcPath, dstPath)
-		} else {
-			copyFile(srcPath, dstPath)
-		}
-	}
+func copyFile(src, dst string) {
+	info, err := os.Stat(src)
+	try(err, "stat %q", src)
+	data, err := os.ReadFile(src)
+	try(err, "read %q", src)
+	try(os.WriteFile(dst, data, info.Mode()), "write %q", dst)
 }
 
-func copyFile(src, dst string) {
-	in, err := os.Open(src)
-	if err != nil {
-		panic(err)
+func copyHash(c CMD, contextDir string) string {
+	ps := strings.Fields(c.V)
+	if len(ps) < 2 {
+		panic(fmt.Errorf("invalid COPY: %q", c.V))
 	}
-	info, err := os.Stat(src)
-	if err != nil {
-		panic(err)
-	} else if info.Mode()&os.ModeSymlink != 0 {
-		panic(fmt.Errorf("symlinks not implemented: %q", src))
+	h := sha256.New()
+	for _, src := range ps[:len(ps)-1] {
+		srcPath := filepath.Join(contextDir, src)
+		if info, err := os.Stat(srcPath); err != nil {
+			panic(err)
+		} else if info.IsDir() {
+			h.Write([]byte(hashDir(srcPath)))
+		} else {
+			h.Write([]byte(hashFile(srcPath)))
+		}
 	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		panic(err)
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		panic(err)
-	} else if err := out.Sync(); err != nil {
-		panic(err)
-	} else if err := os.Chmod(dst, info.Mode()); err != nil {
-		panic(err)
-	}
+	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func hash(s ...string) string {
 	h := sha256.New()
 	h.Write([]byte(strings.Join(s, "|")))
-	return fmt.Sprintf("%x", h.Sum(nil))
+	return fmt.Sprintf("%x", h.Sum(nil))[:16]
 }
 
 func hashFile(path string) string {

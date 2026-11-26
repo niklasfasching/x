@@ -3,34 +3,45 @@ package container
 import (
 	"bufio"
 	"cmp"
-	"crypto/sha256"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"maps"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"golang.org/x/exp/slices"
+	"slices"
 )
-
-type Runner interface {
-	Run(cmd, layerDir, lowerDirs string) error
-}
 
 type Builder struct {
 	Registry
+	LayersDir   string
+	Force       bool
+	Env, Mounts []string
+	Proxy       http.Handler
+	UseSubIDMap bool
+}
+
+type Image struct {
 	LayersDir string
-	Force     bool
-	Mounts    []string
+	Proxy     http.Handler
+	*File
 }
 
 type File struct {
-	BaseID, Base, Exec, CtxDir string
-	Layers                     []CMD
-	Exposes                    []string
+	BaseID, Base, CtxDir string
+	CMD                  CMD
+	Layers               []CMD
+	Exposes              []string
+	Labels               []string
 }
+
+type Recipe string
 
 type CMD struct {
 	ID, K, V    string
@@ -40,40 +51,39 @@ type CMD struct {
 
 var LayerInfoFile = ".layer.txt"
 
-func (b *Builder) Build(f *File, ctxDir string) (err error) {
+func (b *Builder) Build(ctx context.Context, f *File, ctxDir string,
+	stdout, stderr io.Writer) (img *Image, err error) {
 	ctxDir = cmp.Or(ctxDir, f.CtxDir)
 	defer func() {
 		if r := recover(); r != nil {
 			err = errors.Join(err, r.(error))
 		}
 	}()
-	try(os.Chdir(ctxDir), "chdir")
 	baseDir := filepath.Join(b.LayersDir, f.BaseID)
-	log.Printf("=== FROM %s (0/%d)\n\t%s", f.Base, len(f.Layers), f.BaseID)
-	changed, err := b.Registry.Pull(f.Base, baseDir)
+	changed, err := b.Registry.Pull(f.Base, baseDir, b.Force)
 	if err != nil {
-		return fmt.Errorf("pull: %w", err)
+		return nil, fmt.Errorf("pull: %w", err)
 	}
 	lowerDirs, changed := []string{baseDir}, changed || b.Force
-	for i, c := range f.Layers {
-		log.Printf("=== %s %s (%d/%d)\n\t%s", c.K, c.V, i+1, len(f.Layers), c.ID)
+	for _, c := range f.Layers {
 		layerDir := filepath.Join(b.LayersDir, c.ID)
 		try(os.MkdirAll(layerDir, 0755), "mkdir layerDir")
 		switch c.K {
 		case "COPY":
 			changed = b.Copy(c, ctxDir, layerDir) || changed
 		case "RUN":
-			changed = b.run(c, ctxDir, layerDir, lowerDirs, changed) || changed
+			changed = b.run(ctx, c, layerDir, lowerDirs, changed, stdout, stderr) || changed
 		default:
-			return fmt.Errorf("unsupported cmd: %v", c)
+			return nil, fmt.Errorf("unsupported cmd: %v", c)
 		}
 		b.FinalizeSysExtDir(layerDir)
-		lowerDirs = append(lowerDirs, layerDir)
+		lowerDirs = append([]string{layerDir}, lowerDirs...)
 	}
-	return nil
+	return &Image{b.LayersDir, b.Proxy, f}, nil
 }
 
-func (b *Builder) run(c CMD, contextDir, layerDir string, lowerDirs []string, changed bool) bool {
+func (b *Builder) run(ctx context.Context, c CMD, layerDir string,
+	lowerDirs []string, changed bool, stdout, stderr io.Writer) bool {
 	lowerDir, workDir := strings.Join(lowerDirs, ":"), layerDir+".tmp"
 	layerInfoFile := filepath.Join(layerDir, LayerInfoFile)
 	lowerDirBS, _ := os.ReadFile(layerInfoFile)
@@ -82,20 +92,33 @@ func (b *Builder) run(c CMD, contextDir, layerDir string, lowerDirs []string, ch
 	if lowerDir == string(lowerDirBS) && !changed && len(c.Mounts) == 0 {
 		return false
 	}
-	try(errors.Join(os.RemoveAll(layerDir), os.RemoveAll(workDir)), "rm layer/work dir")
+	log.Printf("build RUN %s [%s]", c.V, c.ID)
+	try(os.RemoveAll(layerDir), "rm layer dir")
 	try(errors.Join(os.MkdirAll(layerDir, 0755), os.MkdirAll(workDir, 0755)), "mkdir layer/work dir")
-	defer os.RemoveAll(workDir)
-	err := RunInChroot(lowerDir, layerDir, workDir, func() {
-		if err := os.MkdirAll(c.WorkDir, 0755); err != nil {
-			panic(err)
-		}
-		cmd := exec.Command("sh", "-c", c.V)
-		cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = c.WorkDir, os.Stdin, os.Stdout, os.Stderr
-		try(cmd.Run(), "failed to exec cmd %q", c.V)
-	}, append(slices.Clone(b.Mounts), c.Mounts...)...)
-	if err != nil {
+	job := Job{
+		Chroot: Chroot{
+			LowerDir:  lowerDir,
+			UpperDir:  layerDir,
+			WorkDir:   workDir,
+			BindPaths: append(append(slices.Clone(b.Mounts), c.Mounts...), "/etc/resolv.conf"),
+		},
+		Path: "sh", Args: []string{"-c", c.V},
+		Dir: c.WorkDir,
+		Env: slices.Concat([]string{
+			"PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+			"HOME=/root",
+		}, b.Env, c.Env),
+	}
+	spec := Spec{
+		Stdout:      cmp.Or(stdout, io.Writer(os.Stdout)),
+		Stderr:      cmp.Or(stderr, io.Writer(os.Stderr)),
+		UseSubIDMap: b.UseSubIDMap,
+		Proxy:       b.Proxy,
+	}
+	if err := Run(ctx, job, spec); err != nil {
 		panic(fmt.Errorf("run: %w", err))
 	}
+	try(removeOverlayDir(workDir), "rm work dir")
 	try(os.WriteFile(layerInfoFile, []byte(lowerDir), 0644), "write layerInfo")
 	return true
 }
@@ -107,22 +130,13 @@ func (b *Builder) Copy(c CMD, contextDir, layerDir string) bool {
 	}
 	srcs, dst := ps[:len(ps)-1], ps[len(ps)-1]
 	dstDir := filepath.Clean(filepath.Join(layerDir, c.WorkDir, dst))
-	h := sha256.New()
-	for _, src := range srcs {
-		srcPath := filepath.Join(contextDir, src)
-		if info, err := os.Stat(srcPath); err != nil {
-			panic(err)
-		} else if info.IsDir() {
-			h.Write([]byte(hashDir(srcPath)))
-		} else {
-			h.Write([]byte(hashFile(srcPath)))
-		}
-	}
-	hash := fmt.Sprintf("%x", h.Sum(nil))
+	hash := copyHash(c, contextDir)
 	layerHash, _ := os.ReadFile(filepath.Join(layerDir, LayerInfoFile))
 	if hash == string(layerHash) {
 		return false
 	}
+	log.Printf("build COPY %s [%s]", c.V, c.ID)
+	// TODO: broken, does not handle absolute paths / copy from bind
 	try(errors.Join(os.RemoveAll(dstDir), os.MkdirAll(dstDir, 0755)), "rm/mkdir dstDir")
 	for _, src := range srcs {
 		srcPath := filepath.Join(contextDir, src)
@@ -130,7 +144,7 @@ func (b *Builder) Copy(c CMD, contextDir, layerDir string) bool {
 		if info, err := os.Stat(srcPath); err != nil {
 			panic(err)
 		} else if info.IsDir() {
-			copyDir(srcPath, dstPath)
+			try(os.CopyFS(dstPath, os.DirFS(srcPath)), "copy dir %q", srcPath)
 		} else {
 			copyFile(srcPath, dstPath)
 		}
@@ -148,30 +162,97 @@ func (b *Builder) FinalizeSysExtDir(layerDir string) {
 }
 
 func (b *Builder) Prune(excludedDockerfiles [][2]string) error {
-	m := map[string]bool{}
+	fs := []*File{}
 	for _, x := range excludedDockerfiles {
-		d, err := Parse(x[0], x[1])
+		f, err := Parse(x[0], x[1])
 		if err != nil {
 			return err
 		}
-		m[d.BaseID] = true
-		for _, c := range d.Layers {
-			m[c.ID] = true
-		}
+		fs = append(fs, f)
+	}
+	return b.PruneFiles(fs...)
+}
+
+func (b *Builder) PruneFiles(files ...*File) error {
+	ls, ids := map[string]bool{}, []string{}
+	for _, f := range files {
+		maps.Copy(ls, f.LayerIDs())
 	}
 	fs, err := os.ReadDir(b.LayersDir)
 	if err != nil {
 		return err
 	}
 	for _, f := range fs {
-		if m[f.Name()] {
+		if ls[f.Name()] {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(b.LayersDir, f.Name())); err != nil {
+		ids = append(ids, f.Name())
+	}
+	return b.RemoveLayers(ids...)
+}
+
+func (b *Builder) RemoveLayers(ids ...string) error {
+	for _, id := range ids {
+		if err := removeOverlayDir(filepath.Join(b.LayersDir, id)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func removeOverlayDir(dir string) error {
+	if err := os.Chmod(filepath.Join(dir, "work", "work"), 0700); err != nil &&
+		!errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+func (c CMD) Argv() (vs []string) {
+	if v := cmp.Or(strings.TrimSpace(c.V), "[]"); strings.HasPrefix(v, "[") {
+		if err := json.Unmarshal([]byte(v), &vs); err == nil {
+			return vs
+		}
+	}
+	return []string{c.V}
+}
+
+func (img *Image) Run(ctx context.Context, spec Spec, argv ...string) error {
+	spec.Proxy = cmp.Or(spec.Proxy, img.Proxy)
+	return Run(ctx, img.File.Job(img.LayersDir, "", "", nil, argv...), spec)
+}
+
+func (f *File) LayerIDs() map[string]bool {
+	m := map[string]bool{f.BaseID: true}
+	for _, c := range f.Layers {
+		m[c.ID] = true
+	}
+	return m
+}
+
+func (f *File) Job(layersDir, workDir, upperDir string, limits map[int]uint64, args ...string) Job {
+	c := f.CMD
+	return Job{
+		Chroot: Chroot{
+			LowerDir:  f.LowerDir(layersDir),
+			UpperDir:  upperDir,
+			WorkDir:   workDir,
+			BindPaths: c.Mounts,
+		},
+		Path:   args[0],
+		Args:   args[1:],
+		Env:    append([]string{"PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}, c.Env...),
+		Dir:    cmp.Or(c.WorkDir, "/"),
+		Limits: limits,
+	}
+}
+
+func (f *File) LowerDir(layersDir string) string {
+	lowerDir := filepath.Join(layersDir, f.BaseID)
+	for _, l := range f.Layers {
+		lowerDir = filepath.Join(layersDir, l.ID) + ":" + lowerDir
+	}
+	return lowerDir
 }
 
 func FileArgs(dockerfilePathOrContent, ctxDir string) [2]string {
@@ -202,6 +283,94 @@ func ParseString(content, ctxDir string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseString(content, ctxDir)
+}
+
+func ParseRecipeString(content string) (Recipe, error) {
+	expanded, err := expandStage(content, "")
+	if err != nil {
+		return "", err
+	}
+	if _, err := parseString(expanded, "."); err != nil {
+		return "", err
+	}
+	return Recipe(content), nil
+}
+
+func (r Recipe) Resolve(ctxDir string, stage string, args map[string]string) (*File, error) {
+	ctxDir, err := filepath.Abs(ctxDir)
+	if err != nil {
+		return nil, err
+	}
+	content, err := expandStage(string(r), stage)
+	if err != nil {
+		return nil, err
+	}
+	missing := []string{}
+	expanded := os.Expand(content, func(k string) string {
+		if v, ok := args[k]; ok {
+			return v
+		}
+		missing = append(missing, k)
+		return ""
+	})
+	if len(missing) != 0 {
+		return nil, fmt.Errorf("missing build args: %v", missing)
+	}
+	f, err := parseString(expanded, ctxDir)
+	if err != nil {
+		return nil, err
+	}
+	f.BaseID = hash(f.Base)
+	parent := f.BaseID
+	for i, c := range f.Layers {
+		c.ID = ""
+		switch c.K {
+		case "COPY":
+			c.ID = hash(parent, fmt.Sprint(c), copyHash(c, ctxDir))
+		case "RUN":
+			c.ID = hash(parent, fmt.Sprint(c))
+		default:
+			return nil, fmt.Errorf("unsupported cmd: %v", c)
+		}
+		f.Layers[i], parent = c, c.ID
+	}
+	return f, nil
+}
+
+func expandStage(content string, target string) (string, error) {
+	lines := []string{}
+	for l := range strings.SplitSeq(content, "\n") {
+		lines = append(lines, strings.TrimSpace(l))
+	}
+	stages, last := map[string]string{}, ""
+	for _, p := range strings.Split("\n"+strings.Join(lines, "\n"), "\nFROM ")[1:] {
+		header, body, _ := strings.Cut(strings.TrimSpace(p), "\n")
+		base, name, _ := strings.Cut(header, " AS ")
+		switch parent, ok := stages[base]; {
+		case strings.Contains(base, ":"):
+			last = "FROM " + base
+		case ok:
+			last = parent
+		default:
+			return "", fmt.Errorf("unknown stage: %s", base)
+		}
+		if body = strings.TrimSpace(body); body != "" {
+			last += "\n" + body
+		}
+		if name != "" {
+			stages[name] = last
+		}
+	}
+	if target == "" {
+		return last, nil
+	} else if v, ok := stages[target]; ok {
+		return v, nil
+	}
+	return "", fmt.Errorf("unknown stage: %s", target)
+}
+
+func parseString(content, ctxDir string) (*File, error) {
 	s, cs := bufio.NewScanner(strings.NewReader(content)), []CMD{}
 	for v := ""; s.Scan(); {
 		if l := strings.TrimSpace(s.Text()); l == "" || strings.HasPrefix(l, "#") {
@@ -219,12 +388,12 @@ func ParseString(content, ctxDir string) (*File, error) {
 		return nil, fmt.Errorf("must start with FROM %v", cs)
 	}
 	base := strings.TrimSpace(strings.SplitN(cs[0].V, "#", 2)[0])
-	d := &File{BaseID: hash(base), Base: base, CtxDir: cmp.Or(ctxDir, ".")}
+	d := &File{BaseID: hash(ctxDir, base), Base: base, CtxDir: cmp.Or(ctxDir, ".")}
 	workDir, env, mnts := "/", []string{}, []string{}
 	for i, c := range cs[1:] {
 		switch c.K {
 		case "CMD":
-			d.Exec = c.V
+			d.CMD = CMD{K: "CMD", V: c.V}
 		case "WORKDIR":
 			workDir = c.V
 		case "ENV":
@@ -233,6 +402,8 @@ func ParseString(content, ctxDir string) (*File, error) {
 			mnts = append(mnts, c.V)
 		case "EXPOSE":
 			d.Exposes = append(d.Exposes, c.V)
+		case "LABEL":
+			d.Labels = append(d.Labels, c.V)
 		case "RUN", "COPY":
 			c.ID = hash(d.CtxDir, d.Base, fmt.Sprint(i), fmt.Sprint(c))
 			c.WorkDir, c.Env, c.Mounts = workDir, slices.Clone(env), slices.Clone(mnts)
@@ -241,5 +412,6 @@ func ParseString(content, ctxDir string) (*File, error) {
 			return nil, fmt.Errorf("unsupported cmd: %v", c)
 		}
 	}
+	d.CMD.Env, d.CMD.Mounts, d.CMD.WorkDir = slices.Clone(env), slices.Clone(mnts), workDir
 	return d, nil
 }
