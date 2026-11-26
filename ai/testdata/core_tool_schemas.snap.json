@@ -1,0 +1,266 @@
+{
+  "0": [
+    {
+      "name": "edit",
+      "description": "Create or update a file. Leave Find empty to write Replace as the full file contents (also creates the file if missing). Otherwise Find must match a single existing substring; it is replaced with Replace.",
+      "input_schema": {
+        "properties": {
+          "find": {
+            "description": "Old text to replace; empty means write Replace as the full file",
+            "type": "string"
+          },
+          "path": {
+            "description": "File path",
+            "type": "string"
+          },
+          "replace": {
+            "description": "New text, or full file contents when Find is empty",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "replace"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "delete",
+      "description": "Delete a file or directory recursively.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "File or directory path to delete",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "copy",
+      "description": "Copy a file from one path to another.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "Source path",
+            "type": "string"
+          },
+          "to": {
+            "description": "Destination path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "to"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "move",
+      "description": "Move (rename) a file or directory.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "Current path",
+            "type": "string"
+          },
+          "to": {
+            "description": "New path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "to"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "save_image",
+      "description": "Save an image from the most recent user message that contained image uploads. N is 1-indexed in the order the images appeared in that message.",
+      "input_schema": {
+        "properties": {
+          "n": {
+            "description": "Image number (1-indexed) within the most recent user message containing images",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Destination path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "glob",
+      "description": "Glob returns the names (one per line) of all files matching the pattern.",
+      "input_schema": {
+        "properties": {
+          "pattern": {
+            "description": "golang path.Match glob pattern",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "read",
+      "description": "Read the contents of a file. Use Offset and Limit for large files.",
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "description": "Maximum number of lines to read (default: 1000; -1 for full file)",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Line number to start reading from (1-indexed)",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Absolute path to the file to read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "grep",
+      "description": "Search for a Go regexp pattern in files within a directory (recursive).",
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "description": "Max returned lines (default: 100; -1 for all)",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Directory to search in (default: .)",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Regexp pattern to search for",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "fetch",
+      "description": "Fetch a URL and return status, headers, and body. ",
+      "input_schema": {
+        "properties": {
+          "body": {
+            "description": "Request Body (optional)",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Request Headers (optional)",
+            "type": "object"
+          },
+          "limit": {
+            "description": "Max returned body bytes (default: 4096; -1 for all up to 1mb)",
+            "type": "integer"
+          },
+          "method": {
+            "description": "HTTP method (default: GET)",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path to safe the body bytes to (default: stdout)",
+            "type": "string"
+          },
+          "text": {
+            "description": "Return normalized text extracted from HTML",
+            "type": "boolean"
+          },
+          "uRL": {
+            "description": "Absolute http(s) URL to fetch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uRL"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "web_search",
+      "description": "Search the web using multiple engines (DuckDuckGo, Marginalia, Wikipedia, Mojeek). Use for recent information or facts not in the codebase.",
+      "input_schema": {
+        "properties": {
+          "query": {
+            "description": "Search query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "generate_asset",
+      "description": "Generate a .png, .mp3 or .wav asset from a text prompt and save it.
+	Presets (pick one):
+	  image-minimax  — image-01 on MiniMax, high quality
+	  speech-minimax — speech-2.8-hd on MiniMax, high quality tts
+	  music-minimax  — music-2.6 on MiniMax, full song with optional lyrics
+	",
+      "input_schema": {
+        "properties": {
+          "lyrics": {
+            "description": "Song lyrics for music generation (optional, for music-minimax preset)",
+            "type": "string"
+          },
+          "path": {
+            "description": "Destination path including the vfs mount prefix, e.g. app/assets/hero.png",
+            "type": "string"
+          },
+          "preset": {
+            "description": "One of the listed presets",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "Text prompt (image description, or text to speak)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt",
+          "path",
+          "preset"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}

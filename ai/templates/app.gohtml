@@ -1,0 +1,143 @@
+{{ define "ai-chat" }}
+  <!DOCTYPE html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport"
+            content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+      <script type="module" src="./ai-chat.mjs"></script>
+      {{ template "[web-layout]" . }}
+      {{ template "[assets]" "ai-chat" }}
+    </head>
+    <body>
+      <ai-chat height:="100%" src="{{ .URL.RequestURI }}"></ai-chat>
+    </body>
+  </html>
+{{ end }}
+
+{{ define "ai-chats" }}
+  <!DOCTYPE html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <script type="module" src="./ai-chat.mjs"></script>
+      {{ template "[web-layout]" . }}
+      {{ template "[assets]" "ai-chats" }}
+      <style>
+       body { margin:0 }
+       [data-shell] { min-height:100dvh }
+       [data-launch] {
+         position:fixed;
+         top:12px;
+         left:12px;
+         z-index:40;
+         min-width:auto;
+       }
+       [data-backdrop] {
+         position:fixed;
+         inset:0;
+         z-index:30;
+         background:rgba(0, 0, 0, 0.4);
+         opacity:0;
+         visibility:hidden;
+         transition:opacity .18s ease, visibility .18s ease;
+       }
+       [data-drawer] {
+         position:fixed;
+         inset:0 auto 0 0;
+         z-index:35;
+         width:min(24rem, calc(100vw - 3rem));
+         max-width:100%;
+         padding:12px;
+         transform:translateX(-100%);
+         transition:transform .18s ease;
+       }
+       [data-panel] {
+         height:100%;
+         background:var(--surface);
+         border:1px solid var(--border);
+         box-shadow:0 24px 60px rgba(0, 0, 0, 0.18);
+       }
+       [data-list] {
+         padding:12px;
+         max-height:calc(100% - 56px);
+         overflow:auto;
+       }
+       [data-row] {
+         display:grid;
+         grid-template-columns:minmax(0, 1fr) auto;
+         gap:8px;
+         align-items:center;
+         padding:8px 0;
+       }
+       [data-row] + [data-row] {
+         border-top:1px solid var(--border);
+       }
+       [data-row] > a,
+       [data-row] > button[data-chat-select] {
+         min-width:0;
+         width:100%;
+         text-align:left;
+       }
+       [data-row][data-selected] > a,
+       [data-row][data-selected] > button[data-chat-select] {
+         border-color:color-mix(in oklab, var(--link) 60%, var(--border));
+         background:color-mix(in oklab, var(--link) 14%, var(--surface));
+       }
+       [data-shell][data-open="true"] [data-backdrop] {
+         opacity:1;
+         visibility:visible;
+       }
+       [data-shell][data-open="true"] [data-drawer] {
+         transform:translateX(0);
+       }
+       ai-chat {
+         display:block;
+         height:100dvh;
+       }
+      </style>
+    </head>
+    <body>
+      <div data-shell data-open="false">
+        <button type="button" data-launch>Chats</button>
+        <div data-backdrop></div>
+        <aside data-drawer>
+          <div data-panel>
+            <div display:=flex justify-content:=space-between align-items:=center padding:="12px" border-bottom:="1px solid var(--border)">
+              <strong>Chats</strong>
+              <button type="button" data-close>Close</button>
+            </div>
+            <div data-list>
+              {{ range .Chats }}
+                <div data-row{{ if .Selected }} data-selected="true"{{ end }}>
+                  {{ if .Href }}
+                    <a href="{{ .Href }}">{{ .Title }}</a>
+                  {{ else }}
+                    <button type="button" data-chat-select="{{ .ID }}">{{ .Title }}</button>
+                  {{ end }}
+                  <button type="button" data-chat-delete="{{ .ID }}">Delete</button>
+                </div>
+              {{ else }}
+                <div color:=var(--muted)>No chats</div>
+              {{ end }}
+            </div>
+          </div>
+        </aside>
+        <ai-chat src="{{ .Src }}"></ai-chat>
+      </div>
+      <script>
+      (() => {
+        const shell = document.querySelector("[data-shell]");
+        const open = shell.querySelector("[data-launch]");
+        const close = shell.querySelector("[data-close]");
+        const backdrop = shell.querySelector("[data-backdrop]");
+        const setOpen = (v) => shell.dataset.open = v ? "true" : "false";
+        open.onclick = () => setOpen(true);
+        close.onclick = () => setOpen(false);
+        backdrop.onclick = () => setOpen(false);
+      })();
+      </script>
+    </body>
+  </html>
+{{ end }}

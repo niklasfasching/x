@@ -3,41 +3,82 @@ package ai
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"os"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/niklasfasching/x/snap"
 )
 
-func TestAgent(t *testing.T) {
-	key, url, model := os.Getenv("AIKey"), os.Getenv("AIURL"), os.Getenv("AIModel")
-	if key == "" || url == "" || model == "" {
-		t.Skip("AI{Key,URL,Model} not set")
-	}
-	content := "hello world"
-	c := &Client{URL: url, Key: key, Model: model}
-	tools := []Tool{{
-		Name:        "edit",
-		Description: "Replace text in a file",
-		Schema:      MapStringArgs("path", "find", "replace"),
-		Handler: func(_ context.Context, raw json.RawMessage) (string, Block, error) {
-			r := struct{ Path, Find, Replace string }{}
-			if err := json.Unmarshal(raw, &r); err != nil {
-				return "", Block{}, err
-			} else if r.Path != "test.txt" {
-				return "", Block{}, fmt.Errorf("file %q not found", r.Path)
-			} else if !strings.Contains(content, r.Find) {
-				return "", Block{}, fmt.Errorf("string %q not found", r.Find)
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAPIAnthropicSend(t *testing.T) {
+	c := &API{
+		URL:   "http://example.test/messages",
+		Key:   "test-key",
+		Model: "test-model",
+		Type:  "anthropic",
+
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if got := r.Header.Get("X-Api-Key"); got != "test-key" {
+				t.Fatalf("X-Api-Key=%q", got)
 			}
-			content = strings.Replace(content, r.Find, r.Replace, 1)
-			return "success", Block{Text: "edit"}, nil
-		},
-	}}
-	ch := NewChat(c, "You have access to a file named 'test.txt'.", tools)
-	if err := ch.Loop(t.Context(), "In test.txt, replace 'world' with 'universe'", 10, nil); err != nil {
-		t.Fatalf("run: %v", err)
+			if got := r.Header.Get("Anthropic-Version"); got != "2023-06-01" {
+				t.Fatalf("Anthropic-Version=%q", got)
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Body:       io.NopCloser(strings.NewReader(`{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":123,"output_tokens":45}}`)),
+				Header:     http.Header{},
+			}, nil
+		})},
 	}
-	if content != "hello universe" {
-		t.Fatalf("got %q, want 'hello universe'", content)
+	blks, usage, err := c.Send(context.Background(), &Chat{
+		ChatMeta: ChatMeta{System: "system"},
+		Messages: []Message{Msg("user", "hello")},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if got, want := usage, (Usage{InputTokens: 123, OutputTokens: 45}); got != want {
+		t.Fatalf("usage=%+v want=%+v", got, want)
+	}
+	if len(blks) != 1 || blks[0].Text != "ok" {
+		t.Fatalf("blocks=%+v", blks)
+	}
+}
+
+func TestCoreToolGeneratedDocs(t *testing.T) {
+	vfs := FS{"app": RWDir(t.TempDir())}
+	tools := []Tool{
+		EditTool(vfs),
+		DeleteTool(vfs),
+		CopyTool(vfs),
+		MoveTool(vfs),
+		SaveImageTool(vfs),
+		GlobTool(fstest.MapFS{}),
+		ReadTool(fstest.MapFS{}),
+		GrepTool(fstest.MapFS{}),
+		FetchTool(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), vfs),
+		SearchTool(),
+		GenerateAssetTool(vfs, "app", "files/", "", "", "", ""),
+	}
+	type toolDoc struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Schema      json.RawMessage `json:"input_schema"`
+	}
+	docs := make([]toolDoc, len(tools))
+	for i, tool := range tools {
+		docs[i] = toolDoc{
+			Name:        tool.Name,
+			Description: tool.Description,
+			Schema:      json.RawMessage(tool.Schema),
+		}
+	}
+	snap.NamedSnap(t, "core_tool_schemas.json", docs)
 }

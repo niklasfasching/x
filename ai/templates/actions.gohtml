@@ -1,0 +1,205 @@
+{{ define "ai-eval" }}
+  <script>
+  const chat = document.querySelector("ai-chat");
+  {{ . }}
+  </script>
+{{ end }}
+
+{{ define "ai-iframe-modal" }}
+  <div>
+    <button type="button" data-open
+            padding:="14px 16px" border:="1px solid #ddd">{{ .Label }}</button>
+    <div data-backdrop hidden
+         position:=fixed inset:=0 z-index:=1000 padding:="8dvh 12px"
+         background:="rgba(0, 0, 0, 0.4)">
+      <div height:=100% background:=#fff border:="1px solid #ddd">
+        <iframe data-frame data-src="{{ .URL }}" src="about:blank" title="{{ .Label }}"
+                width:=100% height:=100% border:=0></iframe>
+      </div>
+    </div>
+  </div>
+  <script>
+  (() => {
+    const root = document.currentScript.previousElementSibling;
+    const open = root.querySelector("[data-open]");
+    const backdrop = root.querySelector("[data-backdrop]");
+    let frame = root.querySelector("[data-frame]");
+    const chat = document.querySelector("ai-chat");
+    const bind = (f) => {
+      f.addEventListener("load", () => {
+        try {
+          const w = f.contentWindow;
+          const onErr = e => {
+            const err = e.reason || e.error || e;
+            const msg = "Preview error: " + (err.stack || err.message || String(err));
+            chat.send({Log: msg});
+          };
+          w.addEventListener("error", onErr);
+          w.addEventListener("unhandledrejection", onErr);
+        } catch (_) {}
+      });
+    };
+    bind(frame);
+    open.onclick = () => {
+      frame.contentWindow.location.replace(frame.dataset.src);
+      backdrop.hidden = false;
+    };
+    backdrop.onclick = (e) => {
+      if (e.target !== backdrop) return;
+      backdrop.hidden = true;
+      const next = frame.cloneNode();
+      next.src = "about:blank";
+      frame.replaceWith(next);
+      frame = next;
+      bind(frame);
+    };
+    document.currentScript.remove();
+  })();
+  </script>
+{{ end }}
+
+{{ define "ai-approve" }}
+  <div .msg data-kind="approve">
+    <div>{{ .Tool }}</div>
+    <div margin-top:=--s>{{ .Summary }}</div>
+    <div data-actions display:=flex gap:=8px margin-top:=--s>
+      <button type="button" data-action="approve"
+              padding:="14px 16px" border:=0
+              background:=#111 color:=#fff>Approve</button>
+      <button type="button" data-action="deny"
+              padding:="14px 16px" border:="1px solid #ddd">Deny</button>
+    </div>
+    <div data-state hidden margin-top:=--s>Denied</div>
+  </div>
+  <script>
+  (() => {
+    const chat = document.currentScript.getRootNode().host;
+    const root = document.currentScript.previousElementSibling;
+    const actions = root.querySelector("[data-actions]");
+    const state = root.querySelector("[data-state]");
+    const approve = root.querySelector(`[data-action="approve"]`);
+    const deny = root.querySelector(`[data-action="deny"]`);
+    approve.onclick = () => {
+      root.remove();
+      chat.send({OK: true});
+      chat.focus();
+    };
+    deny.onclick = () => {
+      actions.remove();
+      state.hidden = false;
+      chat.send({OK: false});
+      chat.focus();
+    };
+    document.currentScript.remove();
+  })();
+  </script>
+{{ end }}
+
+{{ define "ai-ask" }}
+  <script>
+  if (!customElements.get("ai-ask")) {
+    customElements.define("ai-ask", class extends HTMLElement {
+      connectedCallback() {
+        const qs = [...this.querySelectorAll("[data-q]")], send = this.querySelector("[data-send]");
+        qs.forEach((q, i) => {
+          q.onchange = () => i < qs.length - 1 && (qs[i + 1].open = true);
+          const other = q.querySelector("[data-other]"), otherRadio = other.previousElementSibling;
+          other.oninput = () => (otherRadio.value = other.value, otherRadio.checked = true);
+          other.onkeydown = e => { if (e.key === "Enter") e.preventDefault(), q.onchange(); };
+        });
+        send.onclick = () => {
+          const answers = qs.map(q => q.querySelector("input[type=radio]:checked")?.value.trim() || "");
+          if (answers.some(a => !a)) return;
+          this.getRootNode().host.send({Answers: answers});
+          this.remove();
+        };
+      }
+    });
+  }
+  </script>
+  <style>
+  ai-ask.msg[data-kind] {
+    color: var(--text);
+    font-family: system-ui;
+    font-size: 1rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    overflow-x: visible;
+    white-space: normal;
+  }
+  ai-ask input, ai-ask button { font: inherit; }
+  ai-ask input[data-other] { flex: 1; min-width: 0; }
+  ai-ask summary { padding: var(--s) 0; }
+  </style>
+  <ai-ask .msg data-kind="ask" display:=block>
+    {{ range $i, $q := .Questions }}
+      <details name="g" data-q {{ if not $i }}open{{ end }}>
+        <summary>{{ $q.Question }}</summary>
+        <div display:=grid gap:=--s margin-top:=--s>
+          {{ range $q.Options }}
+            <label display:=flex gap:=--s align-items:=baseline>
+              <input type="radio" name="c{{ $i }}" value="{{ .Summary }}">
+              <span display:=block>
+                {{ .Summary }}
+                {{ with .Details }}
+                  <small display:=block opacity:=0.65 white-space:=pre-wrap>{{ . }}</small>
+                {{ end }}
+              </span>
+            </label>
+          {{ end }}
+          <label display:=flex gap:=--s align-items:=baseline>
+            <input type="radio" name="c{{ $i }}" value="">
+            <input data-other type="text" placeholder="Or type your own answer…">
+          </label>
+        </div>
+      </details>
+    {{ end }}
+    <button type="button" data-send margin-top:=--m>Send</button>
+  </ai-ask>
+{{ end }}
+
+{{ define "ai-kitchensink" }}
+  {{ template "ai-messages" .Messages }}
+  {{ template "ai-approve" .Approve }}
+{{ end }}
+
+{{ define "ai-messages" }}
+  {{ range $m := . }}
+    {{ with mtime $m.Time }}<div .msg-time [role]="{{ $m.Role }}">{{ . }}</div>{{ end }}
+    {{ range $m.Content }}
+      {{ template "ai-block" (dict "Role" $m.Role "Block" . "Time" $m.Time) }}
+    {{ end }}
+  {{ end }}
+{{ end }}
+
+{{ define "ai-block" }}
+  {{ $role := .Role }}
+  {{ $time := .Time }}
+  {{ with .Block }}
+    {{ if eq .Type "text" }}
+      {{ if .Text }}
+        <div .msg .text [role]="{{ $role }}" data-t="{{ $time.UnixNano }}" part="msg">{{ .Text | md }}</div>
+        <div .msg-footer [role]="{{ $role }}">
+          <button type="button" .copy-btn data-copy="{{ .Text }}" title="Copy message"
+                  onclick="navigator.clipboard.writeText(this.dataset.copy)">⧉</button>
+        </div>
+      {{ end }}
+    {{ else if eq .Type "tool_use" }}
+      <details .msg .details [kind]="tool-use" data-id="{{ .ID }}">
+        <summary>Executing {{ .Name }}...</summary>
+        <pre>{{ .Input }}</pre>
+      </details>
+    {{ else if eq .Type "tool_result" }}
+      {{ if .Details }}
+        <details .msg .details [kind]="tool-result" data-id="{{ .ToolUseID }}"><summary>{{ .Summary }}</summary><pre>{{- .Details -}}</pre></details>
+      {{ else if .Summary }}
+        <div .msg [kind]="tool-result" data-id="{{ .ToolUseID }}">{{ .Summary }}</div>
+      {{ end }}
+      {{ if .HTML }}<div .tool-extra>{{ .HTML }}</div>{{ end }}
+    {{ end }}
+  {{ end }}
+{{ end }}
+
+{{ define "ai-usage" }}
+  <div .msg [kind]="usage">stop: {{ .StopReason }} · {{ .InputTokens }}↓ · {{ .OutputTokens }}↑</div>
+{{ end }}

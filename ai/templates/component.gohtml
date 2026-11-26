@@ -1,0 +1,384 @@
+{{ define "ai-chat.mjs" }}
+  {{ js "ai-chat.component.mjs" . }}
+{{ end }}
+
+{{ define "ai-chat.component.mjs" }}
+  <script>
+  customElements.define("ai-chat", class extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      this.attachShadow({mode: "open"});
+      this.shadowRoot.innerHTML = `{{ template "ai-chat.shadow" . }}`;
+      this.draftKey = `ai-chat:${new URL(this.getAttribute("src"), location.href).pathname}:draft`;
+      const prompt = this.$("prompt");
+      prompt.value = sessionStorage[this.draftKey] || "";
+      prompt.form.onsubmit = (e) => this.onSubmit(e);
+      prompt.onkeydown = (e) => {
+        if (e.key === "Enter" && (e.shiftKey || e.ctrlKey)) {
+          e.preventDefault();
+          prompt.form.requestSubmit();
+        }
+      };
+      prompt.oninput = () => {
+        prompt.style.height = "auto", prompt.style.height = prompt.scrollHeight + "px";
+        sessionStorage[this.draftKey] = prompt.value;
+      };
+      prompt.onpaste = (e) => { for (const f of e.clipboardData.files) this.addFile(f) };
+      const finput = this.$("fileinput");
+      this.images = [];
+      this.$("attach").onclick = () => finput.click();
+      finput.onchange = (e) => {
+        for (const f of finput.files) this.addFile(f);
+        finput.value = "";
+      };
+      this.connect();
+    }
+
+    connect(msg) {
+      const url = new URL(this.getAttribute("src"), location.href);
+      url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("since", this.since ?? 0);
+      if (this.ws) this.ws.close();
+      this.ws = new WebSocket(url);
+      this.ws.onopen = () => { if (msg) this.send(msg) };
+      this.ws.onmessage = (e) => { this.onMessage(JSON.parse(e.data)) };
+      this.ws.onclose = (e) => { if (this.ws === e.target) setTimeout(() => this.connect(), 1000) };
+      if (!matchMedia("(pointer: coarse)").matches) this.focus();
+    }
+
+    onMessage({html, status, since}) {
+      this.dataset.status = status;
+      this.since = since;
+      const log = this.$("log");
+      const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+      log.append(document.createRange().createContextualFragment(html));
+      log.querySelectorAll("[data-kind=tool-result]").forEach(el =>
+        log.querySelector(`[data-kind=tool-use][data-id="${el.dataset.id}"]`)?.remove());
+      if (stick) log.scrollTop = log.scrollHeight;
+    }
+
+    onSubmit(e) {
+      e.preventDefault();
+      if (this.dataset.status === "busy") return this.connect({});
+      const prompt = this.$("prompt"), log = this.$("log"), text = prompt.value.trim();
+      const msg = {text, images: this.images};
+      prompt.value = "", prompt.style.height = "", log.scrollTop = log.scrollHeight;
+      delete sessionStorage[this.draftKey];
+      this.images = [], this.updatePreview();
+      if (text || msg.images.length) this.connect(msg);
+      if (matchMedia("(pointer: coarse)").matches) prompt.blur();
+    }
+
+    addFile(f) {
+      const r = new FileReader();
+      r.onload = () => {
+        this.images.push({media_type: f.type, data: r.result.split(",")[1]});
+        this.updatePreview();
+      };
+      r.readAsDataURL(f);
+    }
+
+    updatePreview() {
+      const p = this.$("preview");
+      p.replaceChildren(...this.images.map((img, i) => {
+        const el = Object.assign(new Image(), {
+          src: `data:${img.media_type};base64,${img.data}`,
+          onclick: () => { this.images.splice(i, 1); this.updatePreview() },
+        });
+        return el;
+      }));
+      p.hidden = !this.images.length;
+    }
+
+    send(v) { this.ws.send(JSON.stringify(v)) }
+    focus() { this.$("prompt").focus() }
+    $(id) { return this.shadowRoot.getElementById(id) }
+  });
+  </script>
+{{ end }}
+
+{{ define "ai-chat.shadow" }}
+  {{ template "[web-layout]" . }}
+  {{ template "[assets]" "ai-chat.shadow" }}
+  <style>
+   :host {
+     --col: min(46rem, 100% - 2rem);
+     display: grid;
+     grid-template-rows: minmax(0, 1fr) auto;
+     height: 100%;
+     background: var(--bg);
+   }
+
+   #log {
+     --gap: var(--l);
+     overflow-y: auto;
+     overflow-x: hidden;
+     padding: var(--h) 0 var(--m);
+     scroll-padding-bottom: var(--h);
+   }
+
+   #log > * {
+     width: var(--col);
+     max-width: 100%;
+     margin-inline: auto;
+     min-width: 0;
+     animation: msg-in 200ms ease-out;
+   }
+
+   @keyframes msg-in { from { opacity: 0; transform: translateY(10px); } }
+
+   #log > img {
+     display: block;
+     width: auto;
+     max-width: var(--col);
+     max-height: 60vh;
+     border-radius: 0.5rem;
+     object-fit: contain;
+   }
+
+   .msg img, .msg video, figure img, .tool-extra img, .tool-extra video {
+     display: block;
+     max-width: 100%;
+     max-height: 30vh;
+     border-radius: 0.5rem;
+     object-fit: contain;
+   }
+
+   .msg audio, .tool-extra audio {
+     display: block;
+     width: 100%;
+   }
+
+   .msg-time {
+     font-size: 0.7rem;
+     color: var(--muted);
+     opacity: 0.4;
+     transition: opacity 0.15s;
+   }
+
+   .msg.text {
+     white-space: pre-wrap;
+     overflow-wrap: break-word;
+     font-family: ui-serif, Georgia, "Times New Roman", serif;
+     font-size: 1.0625rem;
+     line-height: 1.65;
+   }
+
+   .msg-footer {
+     width: var(--col);
+     margin-inline: auto;
+     display: flex;
+     justify-content: flex-end;
+     margin-top: 0;
+   }
+
+   .msg-footer[data-role="user"] {
+     width: fit-content;
+     margin-left: auto;
+     margin-right: max(1rem, calc((100% - 46rem) / 2));
+   }
+
+   .copy-btn {
+     opacity: 0.3;
+     font-family: system-ui;
+     font-size: 0.85rem;
+     color: var(--muted);
+     background: none;
+     border: 0;
+     padding: 2px 4px;
+     cursor: pointer;
+     width: auto;
+     height: auto;
+     line-height: 1;
+   }
+
+   .copy-btn:hover, .copy-btn:active {
+     opacity: 1;
+     color: var(--text);
+   }
+
+   #log > .msg[data-role="user"] {
+     max-width: min(60%, var(--col));
+     width: fit-content;
+     margin-left: auto;
+     margin-right: max(1rem, calc((100% - 46rem) / 2));
+     padding: var(--m) var(--l);
+     border-radius: 1.25rem;
+     background: var(--surface-2);
+     font-family: system-ui;
+     font-size: 1rem;
+     line-height: 1.5;
+   }
+
+   .msg[data-kind] {
+     font-family: ui-monospace, monospace;
+     font-size: 0.8125rem;
+     color: var(--muted);
+     overflow-x: auto;
+     white-space: nowrap;
+   }
+
+   .msg.details[data-kind="tool-result"] > * {
+     font-size: 0.9rem;
+   }
+
+   .msg.details[data-kind="tool-result"] summary {
+     cursor: pointer;
+     list-style: revert;
+   }
+
+   .msg.text pre, .msg.text table {
+     max-width: 100%;
+     overflow-x: auto;
+   }
+
+   .msg.details[data-kind="tool-result"][open] summary {
+     margin-bottom: 0.5rem;
+   }
+
+   .msg.details[data-kind="tool-result"] pre {
+     margin: 0;
+     padding: 0.5rem 0.75rem;
+     max-height: 22rem;
+     overflow: auto;
+     white-space: pre-wrap;
+     font-family: ui-monospace, monospace;
+     font-size: 0.85rem;
+     background: var(--surface);
+     border-radius: 0.4rem;
+   }
+
+   .tool-extra {
+     margin-top: 0.5rem;
+   }
+
+   .msg[data-kind] + .msg-time,
+   .msg-time + .msg-time {
+     display: none;
+   }
+
+   .msg[data-kind] + .msg[data-kind] {
+     margin-top: var(--s);
+   }
+
+   :host > form {
+     width: var(--col);
+     margin: 0 auto calc(var(--l) + env(safe-area-inset-bottom));
+     padding: var(--m) var(--m) var(--m) var(--l);
+     display: grid;
+     grid-template-columns: minmax(0, 1fr) auto;
+     gap: var(--s);
+     align-items: end;
+     background: var(--surface);
+     border: 1px solid var(--border);
+     border-radius: 1.5rem;
+     transition: border-color 0.15s, box-shadow 0.15s;
+   }
+
+   :host > form:focus-within {
+     border-color: color-mix(in oklab, var(--text) 30%, var(--border));
+     box-shadow: 0 1px 4px color-mix(in oklab, var(--text) 8%, transparent);
+   }
+
+   #prompt {
+     border: 0;
+     background: transparent;
+     padding: 0.5rem 0;
+     resize: none;
+     max-height: 40vh;
+     font-size: 1rem;
+     line-height: 1.5;
+   }
+
+   #prompt:focus { outline: 0; }
+
+   :host > form button {
+     width: 2.25rem;
+     height: 2.25rem;
+     padding: 0;
+     border-radius: 999px;
+     border: 0;
+     background: var(--text);
+     color: var(--bg);
+     font-size: 1rem;
+     cursor: pointer;
+     display: inline-flex;
+     align-items: center;
+     justify-content: center;
+     line-height: 1;
+   }
+
+    :host > form button:hover { opacity: 0.9; }
+
+    @media (pointer: coarse) {
+      :host > form button { width: 2.75rem; height: 2.75rem; }
+    }
+
+    #attach {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    #attach:hover { opacity: 1; color: var(--text); }
+
+    .preview {
+      display: flex;
+      gap: var(--s);
+      grid-column: 1 / -1;
+      overflow: auto;
+      padding-top: var(--s);
+    }
+
+    .preview img {
+      width: 2.5rem;
+      height: 2.5rem;
+      object-fit: cover;
+      border-radius: 0.25rem;
+      cursor: pointer;
+    }
+
+    .actions {
+      display: flex;
+      gap: var(--s);
+      align-items: end;
+      height: 100%;
+    }
+
+   :host([data-status="busy"]) form {
+     border-color: var(--link);
+     outline: 2px solid var(--link);
+     animation: pulse 1.2s ease-in-out infinite;
+   }
+
+   :host > form button[type="submit"]::after { content: "↑"; }
+
+   :host([data-status="busy"]) > form button {
+     background: var(--link);
+   }
+
+   :host([data-status="busy"]) > form button[type="submit"]::after {
+     content: "";
+     width: 0.7rem;
+     height: 0.7rem;
+     border-radius: 2px;
+     background: var(--bg);
+   }
+
+   @keyframes pulse {
+     0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--link) 55%, transparent); }
+     50%      { box-shadow: 0 0 0 10px color-mix(in oklab, var(--link) 0%, transparent); }
+   }
+  </style>
+  <div #log .flow>
+  </div>
+   <form>
+     <div .preview hidden #preview></div>
+     <textarea #prompt name="message" rows="1" placeholder="Write a message…"></textarea>
+     <div .actions>
+       <input type="file" accept="image/*" multiple hidden #fileinput>
+       <button type="button" aria-label="Attach image" #attach>+</button>
+       <button type="submit" aria-label="Send"></button>
+     </div>
+   </form>
+{{ end }}
