@@ -1,7 +1,11 @@
 package headless
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"syscall"
@@ -44,9 +48,9 @@ func TestBind(t *testing.T) {
 		return code, nil
 	})
 
-	voidBindingArg := 0
+	voidBindingArg := make(chan int, 1)
 	s.Bind("voidBinding", func(arg int) {
-		voidBindingArg = arg
+		voidBindingArg <- arg
 	})
 	s.Bind("variadicBinding", func(fail bool, xs ...int) ([]int, error) {
 		if fail {
@@ -63,7 +67,7 @@ func TestBind(t *testing.T) {
             %[2]s;
           }`, jsCall, jsExpect)
 		pass := false
-		if err := s.Eval(js, &pass); err != nil {
+		if err := s.Eval(t.Context(), js, &pass); err != nil {
 			t.Fatal(err)
 		} else if !pass {
 			t.Fatalf("js: '%s' != '%s'", jsCall, jsExpect)
@@ -78,9 +82,70 @@ func TestBind(t *testing.T) {
 	check(`variadicBinding(false, 1, 2)`, `JSON.stringify(result) === "[1,2]"`)
 	check(`variadicBinding(false)`, `JSON.stringify(result) === "[]"`)
 	check(`voidBinding(9001)`, `result === undefined`)
-	time.Sleep(50 * time.Millisecond)
-	if voidBindingArg != 9001 {
-		t.Errorf("bad voidBindingArg: %d", voidBindingArg)
+	if arg := <-voidBindingArg; arg != 9001 {
+		t.Errorf("bad voidBindingArg: %d", arg)
+	}
+}
+
+func TestEvalTimeout(t *testing.T) {
+	h, s, err := startAndOpen("about:blank", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	err = s.Eval(ctx, `await new Promise(() => {})`, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected %v, got %v", context.DeadlineExceeded, err)
+	}
+}
+
+func TestEvalWait(t *testing.T) {
+	h, s, err := startAndOpen("about:blank", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	err = s.Eval(t.Context(), `setTimeout(() => window.x = 1, 25)`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	okCtx, okCancel := context.WithTimeout(t.Context(), time.Second)
+	defer okCancel()
+	if err := s.EvalWait(okCtx, `window.x`, 10*time.Millisecond); err != nil {
+		t.Fatalf("wait should succeed: %v", err)
+	}
+	failCtx, failCancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer failCancel()
+	err = s.EvalWait(failCtx, `window.y`, 10*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected %v, got %v", context.DeadlineExceeded, err)
+	}
+}
+
+func TestAwaitLoad(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/frame" {
+			time.Sleep(300 * time.Millisecond)
+			fmt.Fprint(w, "<!doctype html><html><body>frame</body></html>")
+			return
+		}
+		fmt.Fprint(w, `<!doctype html><html><body><div id="root"></div><iframe src="/frame"></iframe></body></html>`)
+	}))
+	defer srv.Close()
+
+	h, s, err := startAndOpen("about:blank", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Await(ctx, "Page.loadEventFired", func() error { return s.Visit(srv.URL) }); err != nil {
+		t.Fatal(err)
+	} else if state := ""; s.Eval(ctx, `document.readyState`, &state) != nil || state != "complete" {
+		t.Fatalf("document state: %q", state)
 	}
 }
 

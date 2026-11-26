@@ -33,7 +33,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer h.Stop()
-	s, err := h.Open("about:blank")
+	s, err := h.Open("about:blank", nil)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -55,9 +55,7 @@ func main() {
 		})
 	}
 	html := headless.TemplateHTML(*code, flag.Args(), strings.Fields(*windowArgs))
-	if err := s.Visit("http://headless.invalid"); err != nil {
-		log.Fatal(err)
-	}
+	// TODO: this broke scraping
 	if err := s.Open(html); err != nil {
 		log.Fatal(err)
 	}

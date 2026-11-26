@@ -10,9 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"maps"
 )
 
 type H struct {
@@ -51,14 +55,17 @@ var Executable = "chromium-browser"
 
 var debugPrefix = os.Getenv("DEBUG_PREFIX")
 var debug = os.Getenv("DEBUG") != ""
+var browserStderr = os.Getenv("HEADLESS_STDERR") != ""
 var defaultBrowserArgs = map[string]any{
-	"--remote-debugging-pipe": true,
-	"--temp-profile":          true,
-	"--headless":              true,
-	// TODO: dynamic (https://intoli.com/blog/not-possible-to-block-chrome-headless/chrome-headless-test.html)
-	"--user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+	"--remote-debugging-pipe":  true,
+	"--temp-profile":           true,
+	"--headless":               true,
+	"--disable-blink-features": "AutomationControlled",
 	"--disable-component-extensions-with-background-pages": true,
+	"--window-size": "1920,1080",
 }
+
+var versionRe = regexp.MustCompile(`(\d+)\.\d+\.\d+\.\d+`)
 
 func init() {
 	if e := os.Getenv("HEADLESS_EXECUTABLE"); e != "" {
@@ -66,20 +73,28 @@ func init() {
 	}
 }
 
+// TODO: temp profile / fix formatting of bools
 func Start(args map[string]any) (*H, error) {
 	m, mergedArgs := map[string]any{}, []string{}
-	for k, v := range defaultBrowserArgs {
-		m[k] = v
-	}
-	for k, v := range args {
-		m[k] = v
+	maps.Copy(m, defaultBrowserArgs)
+	maps.Copy(m, args)
+	if _, ok := m["--user-agent"]; !ok {
+		bs, err := exec.Command(Executable, "--version").Output()
+		if err != nil {
+			return nil, fmt.Errorf("version: %w", err)
+		}
+		v := versionRe.FindStringSubmatch(string(bs))
+		if v == nil {
+			return nil, fmt.Errorf("version: unexpected %q", bs)
+		}
+		m["--user-agent"] = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/" +
+			v[1] + ".0.0.0 Chrome/" + v[1] + ".0.0.0 Safari/537.36"
 	}
 	for a, v := range m {
-		if enable, isBool := v.(bool); isBool && enable {
-			mergedArgs = append(mergedArgs, a)
-		} else if v, isString := v.(string); isString {
-			mergedArgs = append(mergedArgs, fmt.Sprintf("%s=%s", a, v))
+		if v, ok := v.(bool); ok && !v {
+			continue
 		}
+		mergedArgs = append(mergedArgs, fmt.Sprintf("%s=%v", a, v))
 	}
 	ir, iw, err := os.Pipe()
 	if err != nil {
@@ -87,11 +102,12 @@ func Start(args map[string]any) (*H, error) {
 	}
 	or, ow, err := os.Pipe()
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, ir.Close(), iw.Close())
 	}
 	cmd := exec.Command(Executable, mergedArgs...)
 	cmd.ExtraFiles = append(cmd.ExtraFiles, ir, ow)
-	if debug {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if debug || browserStderr {
 		cmd.Stderr = os.Stderr
 	}
 	h := &H{
@@ -101,7 +117,9 @@ func Start(args map[string]any) (*H, error) {
 		sessions: map[string]*Session{},
 	}
 	if err := h.cmd.Start(); err != nil {
-		return nil, err
+		return nil, errors.Join(err, ir.Close(), iw.Close(), or.Close(), ow.Close())
+	} else if err := errors.Join(ir.Close(), ow.Close()); err != nil {
+		return nil, errors.Join(err, h.Stop())
 	}
 	go func() {
 		if err := h.loop(); err != nil {
@@ -119,15 +137,9 @@ func (h *H) Stop() error {
 	if cmd == nil {
 		return nil
 	}
-	if err := pipe.r.Close(); err != nil {
-		return err
-	} else if err := pipe.w.Close(); err != nil {
-		return err
-	} else if err := cmd.Process.Kill(); err != nil {
-		return err
-	}
-	_, err := cmd.Process.Wait()
-	return err
+	err := errors.Join(pipe.r.Close(), pipe.w.Close(), syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL))
+	_, waitErr := cmd.Process.Wait()
+	return errors.Join(err, waitErr)
 }
 
 func (h *H) Open(url string, f func(*Session) error) (*Session, error) {
@@ -137,7 +149,7 @@ func (h *H) Open(url string, f func(*Session) error) (*Session, error) {
 	}
 	ar := struct{ SessionId string }{}
 	if err := h.Exec("Target.attachToTarget", Params{"targetId": cr.TargetId, "flatten": true}, &ar); err != nil {
-		return nil, err
+		return nil, errors.Join(err, h.Exec("Target.closeTarget", Params{"targetId": cr.TargetId}, nil))
 	}
 	s := &Session{
 		id:       ar.SessionId,
@@ -157,7 +169,10 @@ func (h *H) Open(url string, f func(*Session) error) (*Session, error) {
 	} else {
 		go func() { c <- f(s) }()
 	}
-	return s, errors.Join(s.Init(), <-c)
+	if err := errors.Join(s.Init(), <-c); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
 }
 
 func (s *Session) Init() error {
@@ -179,14 +194,14 @@ func (s *Session) Init() error {
 	}
 	s.Handle("Runtime.executionContextCreated", func(p ExecutionContextCreated) {
 		if p.Context.AuxData.FrameId == s.targetID && p.Context.AuxData.IsDefault {
-			s.contextID = p.Context.Id
+			s.contextID.Store(int64(p.Context.Id))
 		}
 	})
 	return nil
 }
 
 func (h *H) Capture(ctx context.Context, url string) (*Response, string, error) {
-	s, err := h.Open(url, nil)
+	s, err := h.Open("about:blank", nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -194,7 +209,7 @@ func (h *H) Capture(ctx context.Context, url string) (*Response, string, error) 
 	if err := s.Exec("Page.setLifecycleEventsEnabled", Params{"enabled": true}, nil); err != nil {
 		return nil, "", err
 	}
-	if err := s.Await(ctx, "Page.loadEventFired"); err != nil {
+	if err := s.Await(ctx, "Page.loadEventFired", func() error { return s.Visit(url) }); err != nil {
 		return nil, "", err
 	}
 	interactiveCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -207,19 +222,41 @@ func (h *H) Capture(ctx context.Context, url string) (*Response, string, error) 
 	<-interactiveCtx.Done()
 	r := struct{ Data string }{}
 	// https://issues.chromium.org/issues/40495614
-	s.Eval(`
+	s.Eval(ctx, `
+      if (window.$RB?.length) window.$RV(window.$RB);
       await Promise.all([...document.querySelectorAll("img[loading=lazy]")].map(img => {
         img.loading = "eager";
         if (img.complete) return;
-        return new Promise((res, rej) => { img.onload = res, img.onerror = rej });
+        return new Promise(res => { img.onload = img.onerror = res });
       }));
+      document.querySelectorAll("img").forEach(img => {
+        if (!img.naturalWidth) return;
+        img.src = img.currentSrc, img.removeAttribute("srcset"), img.removeAttribute("sizes");
+        img.closest("picture")?.querySelectorAll("source").forEach(s => s.remove());
+      });
       document.querySelectorAll("script[type*='ld+json']").forEach(el => {
         document.head.append(Object.assign(document.createElement("meta"), {
           name: el.type, content: el.innerText,
         }));
     })`, nil)
+	if err := s.Eval(ctx, `({
+      status: performance.getEntriesByType("navigation")[0]?.responseStatus,
+      url: location.href,
+      mimeType: document.contentType,
+    })`, &s.Response); err != nil {
+		return nil, "", err
+	}
 	err = s.Exec("Page.captureSnapshot", nil, &r)
 	return &s.Response, r.Data, err
+}
+
+func (h *H) CaptureSnapshot(ctx context.Context, url string, width, height int) (string, error) {
+	s, err := h.Open("about:blank", nil)
+	if err != nil {
+		return "", err
+	}
+	defer s.Close()
+	return s.CaptureSnapshot(ctx, url, width, height)
 }
 
 func (h *H) Close(s *Session) error {

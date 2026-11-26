@@ -1,6 +1,7 @@
 package headless
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -19,6 +20,62 @@ var Colors = map[string]int{
 	"cyan":   36,
 	"grey":   37,
 }
+
+var SnapshotJS = `
+((root = document.body) => {
+  if (typeof root === "string") root = document.querySelector(root)
+  if (!root) return ""
+  const props = [
+    "display", "color", "background-color",
+    "font-size", "font-weight", "font-family",
+    "padding", "margin", "gap",
+    "flex-direction", "justify-content", "align-items",
+    "grid-template-columns", "grid-template-rows",
+    "position", "overflow", "text-align", "border",
+    "opacity", "visibility",
+  ]
+  const el = document.createElement("div")
+  el.setAttribute("style", "all:initial")
+  document.body.append(el)
+  const _rcs = getComputedStyle(el), cssInit = {}
+  for (const p of props) cssInit[p] = _rcs.getPropertyValue(p)
+  el.remove()
+  function walk(el, depth, inherited) {
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height) return ""
+    const cs = getComputedStyle(el), sv = [], next = {}
+    for (const p of props) {
+      const v = next[p] = cs.getPropertyValue(p)
+      if (!v || v === inherited[p] || v === cssInit[p]) continue
+      if (p === "border" && v.startsWith("0px")) continue
+      sv.push(p + ":" + v)
+    }
+    let tag = el.tagName.toLowerCase()
+    if (el.id) tag += "#" + el.id
+    for (const c of el.classList) tag += "." + c
+    const attrs = []
+    if (el.href) attrs.push("href=" + el.getAttribute("href"))
+    if (el.src) attrs.push("src=" + el.getAttribute("src"))
+    if (el.alt) attrs.push('alt="' + el.alt + '"')
+    const bounds = Math.round(r.x) + "," + Math.round(r.y) + " " +
+      Math.round(r.width) + "x" + Math.round(r.height)
+    let text = ""
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) text += n.textContent
+    }
+    text = text.replace(/\s+/g, " ").trim()
+    let line = "  ".repeat(depth) + tag + " " + bounds
+    if (attrs.length) line += " " + attrs.join(" ")
+    if (sv.length) line += " " + sv.join(" ")
+    if (text) line += ' "' + text + '"'
+    let out = line + "\n"
+    for (const child of el.children) out += walk(child, depth + 1, next)
+    return out
+  }
+  const bcs = getComputedStyle(root), base = {}
+  for (const p of props) base[p] = bcs.getPropertyValue(p)
+  return walk(root, 0, base)
+})`
 
 var colorRegexp = regexp.MustCompile(`\bcolor\s*:\s*(\w+)\b`)
 var modulePathRegexp = regexp.MustCompile("^(./|/|https?://)")
@@ -89,12 +146,9 @@ func FormatException(m json.RawMessage) string {
 		}
 	}{}
 	if err := json.Unmarshal(m, &r); err != nil {
-		panic(err)
+		return fmt.Sprintf("unmarshal exception: %v: %s", err, m)
 	}
-	if e := r.ExceptionDetails.Exception; e.Description != "" {
-		return e.Description
-	} else if e.Value != "" {
-		return fmt.Sprintf("Unhandled: %v", e.Value)
-	}
-	return fmt.Sprintf("Unhandled %v", r.ExceptionDetails)
+	d := r.ExceptionDetails
+	msg := cmp.Or(d.Exception.Description, fmt.Sprintf("%v", d.Exception.Value))
+	return fmt.Sprintf("%s\n    at %s:%d:%d", msg, d.Url, d.LineNumber+1, d.ColumnNumber+1)
 }
