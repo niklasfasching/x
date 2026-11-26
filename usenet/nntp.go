@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/textproto"
 	"net/url"
+	"os"
+	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -25,15 +29,21 @@ type Pool struct {
 
 type Conn struct {
 	*textproto.Conn
+	tc net.Conn
 }
 
 type Msg struct {
 	ID     string
 	Offset int64
+	Size   int64
 	Data   []byte
 }
 
 type Err struct{ error }
+
+func Errorf(format string, args ...any) error { return Err{fmt.Errorf(format, args...)} }
+
+var cmdTimeout = 20 * time.Second
 
 func NewPool(ctx context.Context, providerURL string, n int) (*Pool, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -43,7 +53,7 @@ func NewPool(ctx context.Context, providerURL string, n int) (*Pool, error) {
 		Context: ctx,
 		Close:   cancel,
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		g.Go(func() error {
 			c, err := p.NewConn()
 			if err != nil {
@@ -53,7 +63,11 @@ func NewPool(ctx context.Context, providerURL string, n int) (*Pool, error) {
 			return nil
 		})
 	}
-	return p, g.Wait()
+	if err := g.Wait(); err != nil {
+		cancel()
+		return nil, err
+	}
+	return p, nil
 }
 
 func (p *Pool) NewConn() (c *Conn, err error) {
@@ -69,10 +83,10 @@ func (p *Pool) NewConn() (c *Conn, err error) {
 	}
 	defer func() {
 		if err != nil {
-			p.Close()
+			tc.Close()
 		}
 	}()
-	c = &Conn{textproto.NewConn(tc)}
+	c = &Conn{textproto.NewConn(tc), tc}
 	if _, _, err := c.ReadCodeLine(200); err != nil {
 		return nil, fmt.Errorf("connect (expected 200): %w", err)
 	} else if err := c.Cmd(381, "authinfo user %s", user); err != nil {
@@ -84,6 +98,9 @@ func (p *Pool) NewConn() (c *Conn, err error) {
 }
 
 func (c *Conn) Cmd(code int, format string, args ...any) error {
+	if strings.ContainsAny(fmt.Sprint(args...), "\r\n") {
+		return fmt.Errorf("invalid args: %q", args)
+	}
 	id, err := c.Conn.Cmd(format, args...)
 	if err != nil {
 		return err
@@ -111,7 +128,7 @@ func (m *Msg) Bytes(off int64, l int) []byte {
 func (p *Pool) StatMsg(ctx context.Context, id string) error {
 	return p.WithConn(ctx, func(c *Conn) error {
 		if err := c.Cmd(223, "stat <%s>", id); err != nil {
-			return Err{fmt.Errorf("stat <%s>: %w", id, err)}
+			return missing(fmt.Errorf("stat <%s>: %w", id, err))
 		}
 		return nil
 	})
@@ -120,13 +137,11 @@ func (p *Pool) StatMsg(ctx context.Context, id string) error {
 func (p *Pool) GetMsg(ctx context.Context, id string) (m *Msg, err error) {
 	return m, p.WithConn(ctx, func(c *Conn) error {
 		if err := c.Cmd(222, "body <%s>", id); err != nil {
-			return Err{fmt.Errorf("body <%s>: %w", id, err)}
-		} else if bs, err := io.ReadAll(c.DotReader()); err != nil {
-			return fmt.Errorf("dot reader: %w", err)
-		} else if offset, bs, err := Decode(bs); err != nil {
-			return Err{fmt.Errorf("yenc: %w", err)}
+			return missing(fmt.Errorf("body <%s>: %w", id, err))
+		} else if m, err = Decode(c.R); err != nil {
+			return fmt.Errorf("yenc: %w", err)
 		} else {
-			m = &Msg{id, int64(offset), bs}
+			m.ID = id
 			return nil
 		}
 	})
@@ -137,19 +152,32 @@ func (p *Pool) WithConn(ctx context.Context, f func(*Conn) error) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case c := <-p.Conns:
-		if c == nil {
-			return fmt.Errorf("pool is closed")
-		}
 		defer func() { p.Conns <- c }()
-		if err := f(c); errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) {
-			if c, err = p.NewConn(); err != nil {
-				return fmt.Errorf("failed to re-open conn: %w", err)
-			}
-			return f(c)
-		} else {
+		if err := c.do(f); !errors.Is(err, syscall.EPIPE) && !errors.Is(err, io.EOF) &&
+			!errors.Is(err, os.ErrDeadlineExceeded) {
 			return err
+		} else if nc, err := p.NewConn(); err != nil {
+			return fmt.Errorf("failed to re-open conn: %w", err)
+		} else {
+			c.Close()
+			c = nc
+			return c.do(f)
 		}
 	}
+}
+
+func (c *Conn) do(f func(*Conn) error) error {
+	if err := c.tc.SetDeadline(time.Now().Add(cmdTimeout)); err != nil {
+		return err
+	}
+	return f(c)
+}
+
+func missing(err error) error {
+	if te := (*textproto.Error)(nil); errors.As(err, &te) && te.Code == 430 {
+		return Err{err}
+	}
+	return err
 }
 
 func (e Err) Error() string { return e.error.Error() }

@@ -11,80 +11,98 @@ import (
 
 // http://www.yenc.org/yenc-draft.1.3.txt
 
-func Decode(bs []byte) (int, []byte, error) {
-	s, pcrc, offset, n := bufio.NewScanner(bytes.NewReader(bs)), crc32.NewIEEE(), 0, 0
-	for s.Scan() {
-		if l := s.Bytes(); bytes.HasPrefix(l, []byte("=y")) {
-			xs, m, k, v := strings.Split(string(l), " "), map[string]string{}, "", ""
-			for _, x := range xs[1:] {
-				kv := strings.Split(x, "=")
-				if len(kv) == 2 {
-					k, v = strings.ToLower(kv[0]), kv[1]
-					m[k] = v
-				} else if k != "" {
-					m[k] += " " + x
-				} else {
-					return -1, nil, fmt.Errorf("%s: bad kv: %s (%v)", xs[0], x, xs)
-				}
+func Decode(r *bufio.Reader) (*Msg, error) {
+	msg, bol, esc, derr := &Msg{}, true, false, error(nil)
+	for {
+		l, err := r.ReadSlice('\n')
+		if err != nil && err != bufio.ErrBufferFull {
+			return nil, fmt.Errorf("read: %w", err)
+		}
+		dot := bol && len(l) > 0 && l[0] == '.'
+		if dot {
+			l = l[1:]
+		}
+		if line := bytes.TrimRight(l, "\r\n"); dot && err == nil && len(line) == 0 {
+			if derr != nil {
+				return nil, derr
 			}
-			switch cmd := xs[0]; cmd {
-			case "=ybegin": // line, size, name, part
-			case "=ypart": // begin, end [part, total]
-				if offset != 0 {
-					return -1, nil, fmt.Errorf("multipart yenc is not supported")
-				}
-				offset, _ = strconv.Atoi(m["begin"])
-				offset--
-			case "=yend": // size, crc32, pcrc32
-				if h := strings.ToLower(strings.TrimLeft(m["pcrc32"], "0")); h != "" {
-					if hc := fmt.Sprintf("%x", pcrc.Sum32()); h != hc {
-						return -1, nil, fmt.Errorf("h=%s != pcrc32=%x (%v)", h, hc, m)
-					}
-				}
-				pcrc.Reset()
-			default:
-				return -1, nil, fmt.Errorf("unexpected %s line", cmd)
+			return msg, nil
+		} else if bol && bytes.HasPrefix(line, []byte("=y")) {
+			if err := msg.header(string(line)); err != nil && derr == nil {
+				derr = Err{err}
 			}
 		} else {
-			lbs := decodeYencLine(l)
-			pcrc.Write(lbs)
-			n += copy(bs[n:], lbs)
+			for _, c := range l {
+				if c == '\r' || c == '\n' {
+					continue
+				} else if esc {
+					msg.Data, esc = append(msg.Data, c-106), false
+				} else if c == '=' {
+					esc = true
+				} else {
+					msg.Data = append(msg.Data, c-42)
+				}
+			}
 		}
+		bol = err == nil
 	}
-	if err := s.Err(); err != nil {
-		return -1, nil, fmt.Errorf("scan: %w", err)
+}
+
+func (msg *Msg) header(l string) error {
+	xs, m := strings.Fields(l), map[string]string{}
+	for _, x := range xs[1:] {
+		k, v, _ := strings.Cut(x, "=")
+		if k = strings.ToLower(k); k == "name" {
+			break
+		}
+		m[k] = v
 	}
-	return offset, bs[:n], nil
+	switch cmd := xs[0]; cmd {
+	case "=ybegin": // line, size, name, part
+		msg.Size, _ = strconv.ParseInt(m["size"], 10, 64)
+	case "=ypart": // begin, end [part, total]
+		msg.Offset, _ = strconv.ParseInt(m["begin"], 10, 64)
+		msg.Offset--
+		if end, _ := strconv.ParseInt(m["end"], 10, 64); end > msg.Offset &&
+			end-msg.Offset <= 4e6 {
+			msg.Data = make([]byte, 0, end-msg.Offset)
+		}
+	case "=yend": // size, part, pcrc32, crc32
+		h := m["pcrc32"]
+		if h == "" && msg.Size == int64(len(msg.Data)) {
+			h = m["crc32"]
+		}
+		if crc := crc32.ChecksumIEEE(msg.Data); h != "" {
+			if v, err := strconv.ParseUint(h, 16, 32); err != nil || uint32(v) != crc {
+				return fmt.Errorf("crc %s != %08x", h, crc)
+			}
+		}
+	default:
+		return fmt.Errorf("unexpected %s line", cmd)
+	}
+	return nil
 }
 
 func Encode(bs []byte, off int64, name string) []byte {
-	w, h := &bytes.Buffer{}, crc32.New(crc32.IEEETable)
-	h.Write(bs)
-	fmt.Fprintf(w, "=ybegin size=%d name=%s\n", len(bs), name)
-	fmt.Fprintf(w, "=ypart begin=%d end=%d\n", off+1, off+int64(len(bs)))
+	w, col := &bytes.Buffer{}, 0
+	fmt.Fprintf(w, "=ybegin part=1 line=128 size=%d name=%s\r\n", len(bs), name)
+	fmt.Fprintf(w, "=ypart begin=%d end=%d\r\n", off+1, off+int64(len(bs)))
 	for _, b := range bs {
-		b = (b + 42) % 255
+		if col >= 128 {
+			w.WriteString("\r\n")
+			col = 0
+		}
+		if b += 42; col == 0 && b == '.' {
+			w.WriteByte('.')
+		}
 		switch b {
-		case '\x00', '\r', '\n', '=':
+		case 0, '\r', '\n', '=':
 			w.WriteByte('=')
-			b = (b + 64) % 255
+			b, col = b+64, col+1
 		}
 		w.WriteByte(b)
+		col++
 	}
-	fmt.Fprintf(w, "\n=yend size=10 pcrc32=%x", h.Sum32())
+	fmt.Fprintf(w, "\r\n=yend size=%d part=1 pcrc32=%08x\r\n.\r\n", len(bs), crc32.ChecksumIEEE(bs))
 	return w.Bytes()
-}
-
-func decodeYencLine(line []byte) []byte {
-	i, j, escaped := 0, 0, false
-	for ; i < len(line); i, j = i+1, j+1 {
-		if escaped {
-			line[j], escaped = (((line[i]-42)&255)-64)&255, false
-		} else if line[i] == '=' {
-			escaped, j = true, j-1
-		} else {
-			line[j] = (line[i] - 42) & 255
-		}
-	}
-	return line[:j]
 }

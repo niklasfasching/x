@@ -24,6 +24,7 @@ type RAR struct {
 type File struct {
 	Version, Offset, Size, TotalSize int64
 	Name                             string
+	Volume                           int64
 }
 
 type Block struct {
@@ -44,8 +45,11 @@ func Parse(r io.ReaderAt, bufferSize int, exitFileExts ...string) (rar *RAR, err
 	if bs := rar.Bytes(7); bytes.Equal(bs, append(rarSig, 0x00)) {
 		for {
 			switch b := rar.parseBlock4(); b.Type {
-			case 0x73: // marker
+			case 0x73: // main
+				rar.ThrowIf(b.Flags&0x80 != 0, "encrypted headers are not supported")
 				rar.Skip(b.HeadSize)
+			case 0x7a: // service (comment, recovery record, ...)
+				rar.Skip(b.HeadSize + b.Size)
 			case 0x74: // file
 				f := rar.parseFile4(b)
 				if rar.Files = append(rar.Files, f); slices.Contains(exitFileExts, filepath.Ext(f.Name)) {
@@ -61,8 +65,16 @@ func Parse(r io.ReaderAt, bufferSize int, exitFileExts ...string) (rar *RAR, err
 	} else if bs = append(bs, rar.Bytes(1)...); bytes.Equal(bs, append(rarSig, 0x01, 0x00)) {
 		for {
 			switch b := rar.parseBlock5(); b.Type {
-			case 1, 3: // main, service
+			case 1: // main
+				off := rar.R.Off
+				if rar.Uvarint()&0x0002 != 0 {
+					rar.Volume = int64(rar.Uvarint())
+				}
+				rar.Skip(b.Size + b.HeadSize + b.ExtraSize - (rar.R.Off - off))
+			case 3: // service
 				rar.Skip(b.Size + b.HeadSize + b.ExtraSize)
+			case 4: // archive encryption
+				rar.ThrowIf(true, "encrypted headers are not supported")
 			case 2: // file
 				f := rar.parseFile5(b)
 				if rar.Files = append(rar.Files, f); slices.Contains(exitFileExts, filepath.Ext(f.Name)) {
@@ -129,7 +141,7 @@ func (r *RAR) parseFile4(b *Block) File {
 			r.Bytes(int(flags>>n&1) * (min(4, 12-n) + int(flags>>n&3)))
 		}
 	}
-	return File{4, r.Skip(b.Size) - b.Size, b.Size, totalUnpackedSize, name}
+	return File{4, r.Skip(b.Size) - b.Size, b.Size, totalUnpackedSize, name, 0}
 }
 
 func (r *RAR) parseBlock5() *Block {
@@ -157,10 +169,10 @@ func (r *RAR) parseFile5(b *Block) File {
 	if fileFlags&0x0004 != 0 { // crc
 		r.Uint32()
 	}
-	method := r.Uvarint()
-	r.ThrowIf(method != 0, "unsupported compression method: %v", method)
+	method := (r.Uvarint() >> 7) & 7 // version(0-5), solid(6), method(7-9), dictsize(10-13)
+	r.ThrowIf(method != 0, "compressed files are not supported: method %d", method)
 	r.Uvarint() // os
 	nameSize := int(r.Uvarint())
 	name := string(r.Bytes(nameSize))
-	return File{5, r.Skip(b.Size+b.ExtraSize) - b.Size, b.Size, totalUnpackedSize, name}
+	return File{5, r.Skip(b.Size+b.ExtraSize) - b.Size, b.Size, totalUnpackedSize, name, r.Volume}
 }

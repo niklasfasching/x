@@ -5,12 +5,15 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/niklasfasching/x/format/bits"
 )
 
 // https://xhelmboyx.tripod.com/formats/mp4-layout.txt
+
+var boxNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9 ]{4}$`)
 
 type MP4 struct {
 	*bits.R
@@ -129,7 +132,9 @@ func (m *MP4) parseDuration() float64 {
 }
 
 func (m *MP4) parseBoxHeader() (int64, string) {
-	switch size, name := m.Uint32(), string(m.Bytes(4)); size {
+	off, size, name := m.Off, m.Uint32(), string(m.Bytes(4))
+	m.ThrowIf(!boxNameRegexp.MatchString(name), "not a box name %q at %d", name, off)
+	switch size {
 	case 1: // 64-bit extended size
 		return int64(m.Uint64()) - 16, name
 	default: // Standard 32-bit size

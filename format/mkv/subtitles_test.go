@@ -19,12 +19,18 @@ func testSubWriter(t *testing.T, cued bool) {
 	if err != nil {
 		t.Fatal("failed to stat", err)
 	}
-	c, nextSubs := make(chan []*Sub, 10), []*Sub{}
-	go func() {
-		for subs := range c {
-			nextSubs = append(nextSubs, subs...)
+	c := make(chan []*Sub, 100)
+	drain := func() []*Sub {
+		subs := []*Sub{}
+		for {
+			select {
+			case s := <-c:
+				subs = append(subs, s...)
+			default:
+				return subs
+			}
 		}
-	}()
+	}
 	m := &MKV{}
 	if cued {
 		m, err = Parse(f, 0)
@@ -39,15 +45,15 @@ func testSubWriter(t *testing.T, cued bool) {
 	if _, err := io.CopyN(r, f, fi.Size()/2); err != nil {
 		t.Fatal(err)
 	}
-	subs1, nextSubs := nextSubs[:], []*Sub{}
+	subs1 := drain()
 	if _, err := io.CopyN(r, f, fi.Size()/3); err != nil {
 		t.Fatal(err)
 	}
-	subs2, nextSubs := nextSubs[:], []*Sub{}
+	subs2 := drain()
 	if _, err := io.Copy(r, f); err != nil {
 		t.Fatal(err)
 	}
-	subs3 := nextSubs[:]
+	subs3 := drain()
 	snap.Snap(t, map[string]any{
 		"mkv": map[string]any{
 			"info":   r.MKV.Segment.Info,

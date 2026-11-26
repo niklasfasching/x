@@ -19,6 +19,10 @@ import (
 // https://www.matroska.org/technical/diagram.html
 // https://www.matroska.org/technical/elements.html
 
+type ElementID string
+
+func (id ElementID) MarshalText() ([]byte, error) { return fmt.Appendf(nil, "%X", string(id)), nil }
+
 type MKV struct {
 	Header struct {
 		DocType string `ebml:"4282"`
@@ -28,8 +32,8 @@ type MKV struct {
 		SeekHead   struct {
 			Seek []struct {
 				DataOffset int64
-				ID         string `ebml:"53AB"`
-				Position   uint   `ebml:"53AC"`
+				ID         ElementID `ebml:"53AB"`
+				Position   uint      `ebml:"53AC"`
 			} `ebml:"4DBB"`
 		} `ebml:"114D9B74"`
 		Tracks struct {
@@ -163,7 +167,7 @@ func (m *MKV) unmarshalSeekHead(e *EBML, path string, v reflect.Value, fields ma
 		return
 	}
 	for _, s := range m.Segment.SeekHead.Seek {
-		if fmt.Sprintf("%X", s.ID) == "114D9B74" && path == "/" {
+		if seekHead := "114D9B74"; fmt.Sprintf("%X", s.ID) == seekHead && path == "/" {
 			v := reflect.ValueOf(&m.Segment).Elem()
 			m.unmarshalSeekHead(e, "/18538067/", v, fields, offsets, m.Segment.DataOffset+int64(s.Position))
 		}
@@ -183,6 +187,9 @@ func (m *MKV) seekUnmarshal(e *EBML, includeFields []string) {
 	for id, i := range fields {
 		f, path := v.Type().Field(i), "/18538067/"
 		off, ok := offsets[id]
+		if seekHead := "114D9B74"; !ok && id == seekHead {
+			continue // no seekhead offset is ok, just means no chained seekhead to read
+		}
 		e.ThrowIf(!ok, "unseekable field: %s: %s (%v)", f.Name, id, offsets)
 		e.Off, e.includePaths = off, []string{}
 		actualID, size, l := e.Next()
