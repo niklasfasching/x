@@ -14,10 +14,7 @@ func TestManualIntegration(t *testing.T) {
 	if os.Getenv("MANUAL") != "1" {
 		t.Skip("Skipping manual integration test; set MANUAL=1 to run")
 	}
-	s, err := New("admin@localhost", GeneratePrivateKey())
-	if err != nil {
-		t.Fatal(err)
-	}
+	email, privateKey := "admin@localhost", GeneratePrivateKey()
 	currentSub := &Sub{}
 	http.HandleFunc("/sw.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript")
@@ -28,7 +25,7 @@ func TestManualIntegration(t *testing.T) {
 		w.Write([]byte(indexHTML))
 	})
 	http.HandleFunc("/api/vapid-key", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(s.Pub))
+		w.Write([]byte(PublicKey(privateKey)))
 	})
 	http.HandleFunc("/api/subscribe", func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(currentSub); err != nil {
@@ -44,7 +41,7 @@ func TestManualIntegration(t *testing.T) {
 			return
 		}
 		msg := fmt.Sprintf("Test notification at %s", time.Now().Format(time.Kitchen))
-		if err := s.Send(*currentSub, []byte(msg)); err != nil {
+		if err := Send(email, privateKey, *currentSub, msg); err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}

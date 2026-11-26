@@ -33,7 +33,7 @@
       "Type": 1,
       "Tag": "",
       "Text": " == static-value
-	    - mixed attributes: concatenated using print:",
+	    - mixed attributes: concatenated using print: ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -56,7 +56,7 @@
       "Type": 1,
       "Tag": "",
       "Text": " == foo-value-of-a-bar
-	    - dynamic attributes:",
+	    - dynamic attributes: ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -80,7 +80,7 @@
       "Tag": "",
       "Text": " == value-of-a
 	
-	    In addition, the name of the caller",
+	    In addition, the name of the caller ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -105,7 +105,7 @@
       "Text": " as well as slots slots from the call site are available.
 	    Slots are avaiable as both variables and elements:
 	    - Both named slots:
-	    slots.a:",
+	    slots.a: ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -128,7 +128,7 @@
       "Type": 1,
       "Tag": "",
       "Text": " - And the rest:
-	    slots.rest:",
+	    slots.rest: ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -222,7 +222,7 @@
               "Type": 1,
               "Tag": "",
               "Text": " == a
-	      other-field:",
+	      other-field: ",
               "Attrs": null,
               "SelfClosing": false,
               "Children": null

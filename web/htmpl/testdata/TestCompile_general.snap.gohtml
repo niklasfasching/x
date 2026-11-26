@@ -23,10 +23,10 @@
       Each component must have a template; the html inside is what is inlined and rendered at each callsite.
       The attributes passed to the component are available as fields on dot, e.g.
       - static attributes: {{.static}} == static-value
-      - mixed attributes: concatenated using print:{{.mixed}} == foo-value-of-a-bar
-      - dynamic attributes:{{.dynamic}} == value-of-a
+      - mixed attributes: concatenated using print: {{.mixed}} == foo-value-of-a-bar
+      - dynamic attributes: {{.dynamic}} == value-of-a
   
-      In addition, the name of the caller{{.caller}} as well as slots slots from the call site are available.
+      In addition, the name of the caller {{.caller}} as well as slots slots from the call site are available.
       Slots are avaiable as both variables and elements:
       - Both named slots:
       slots.a:
@@ -49,7 +49,7 @@
       {{end}} range .slots:
       {{range .slots}}
         name:{{.name}} == a
-        other-field:{{.otherField}} == value-of-other-field
+        other-field: {{.otherField}} == value-of-other-field
       {{end}}
       <div>
         the attributes set on the component can also be statically forwarded using 
@@ -65,17 +65,17 @@
   Each component must have a template; the html inside is what is inlined and rendered at each callsite.
       The attributes passed to the component are available as fields on dot, e.g.
       - static attributes: {{.static}} == static-value
-      - mixed attributes: concatenated using print:{{.mixed}} == foo-value-of-a-bar
-      - dynamic attributes:{{.dynamic}} == value-of-a
+      - mixed attributes: concatenated using print: {{.mixed}} == foo-value-of-a-bar
+      - dynamic attributes: {{.dynamic}} == value-of-a
   
-      In addition, the name of the caller{{.caller}} as well as slots slots from the call site are available.
+      In addition, the name of the caller {{.caller}} as well as slots slots from the call site are available.
       Slots are avaiable as both variables and elements:
       - Both named slots:
-      slots.a:{{.slots.a}} - And the rest:
-      slots.rest:{{.slots.rest}} range .slots:
+      slots.a: {{.slots.a}} - And the rest:
+      slots.rest: {{.slots.rest}} range .slots:
   {{range .slots}}
     name:{{.name}} == a
-        other-field:{{.otherField}} == value-of-other-field
+        other-field: {{.otherField}} == value-of-other-field
   {{end}}
   <div ...{{.name .otherFieldo}}>
     the attributes set on the component can also be statically forwarded using 
@@ -101,10 +101,10 @@
       Each component must have a template; the html inside is what is inlined and rendered at each callsite.
       The attributes passed to the component are available as fields on dot, e.g.
       - static attributes: static-value == static-value
-      - mixed attributes: concatenated using print:foo-value-of-a-bar == foo-value-of-a-bar
-      - dynamic attributes:value-of-a == value-of-a
+      - mixed attributes: concatenated using print: foo-value-of-a-bar == foo-value-of-a-bar
+      - dynamic attributes: value-of-a == value-of-a
   
-      In addition, the name of the callertest-x-component as well as slots slots from the call site are available.
+      In addition, the name of the caller test-x-component as well as slots slots from the call site are available.
       Slots are avaiable as both variables and elements:
       - Both named slots:
       slots.a:
@@ -127,7 +127,7 @@
        range .slots:
       
         name:a == a
-        other-field:value-of-other-field == value-of-other-field
+        other-field: value-of-other-field == value-of-other-field
       
       <div>
         the attributes set on the component can also be statically forwarded using 

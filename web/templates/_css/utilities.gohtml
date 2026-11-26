@@ -34,23 +34,210 @@
   {{ template "[web-reset]" . }}
   <style>
    :root {
-     --s: 0.1rem;
-     --m: 0.25rem;
-     --l: 0.5rem;
-     --h: 1rem;
+     --t: 0.125rem;
+     --s: 0.25rem;
+     --m: 0.5rem;
+     --l: 1rem;
+     --h: 2rem;
 
-     --ds: 0.1s;
-     --dm: 0.2s;
-     --dl: 0.4s;
+     --line-ui: 1.5;
+     --line-text: 1.7;
+     --measure: 72ch;
 
-     --red: #bf616a;
-     --orange: #d08770;
-     --yellow: #ebcb8b;
-     --green: #a3be8c;
+     --bg: #f3f5f8;
+     --surface: #ffffff;
+     --surface-2: #edf1f5;
+     --text: #1b2028;
+     --muted: #5a6577;
+     --border: #d4dbe5;
+     --link: #235fc4;
+     --focus: #4b8cff;
+   }
+
+   @media (prefers-color-scheme: dark) {
+     :root {
+       --bg: #151923;
+       --surface: #1d2330;
+       --surface-2: #252c3a;
+       --text: #e6ecf5;
+       --muted: #a4b0c2;
+       --border: #384154;
+       --link: #8db9ff;
+       --focus: #9bc1ff;
+     }
+   }
+
+   body {
+     font-family: system-ui;
+     line-height: var(--line-ui);
+     color: var(--text);
+     background: var(--bg);
+   }
+
+   a {
+     color: var(--link);
+   }
+
+   hr {
+     border: 0;
+     border-top: 1px solid var(--border);
+   }
+
+   :where(code, kbd, samp, pre) {
+     font-family: ui-monospace;
+   }
+
+   :where(code, kbd, samp) {
+     background: var(--surface-2);
+     padding: 0 0.35em;
+   }
+
+   pre {
+     background: var(--surface);
+     border: 1px solid var(--border);
+     padding: var(--l);
+     overflow: auto;
+   }
+
+   pre > code {
+     background: transparent;
+     padding: 0;
+   }
+
+   blockquote {
+     border-left: 0.2rem solid var(--border);
+     color: var(--muted);
+     padding-left: var(--l);
+   }
+
+   :focus-visible {
+     outline: 2px solid var(--focus);
+     outline-offset: 2px;
+   }
+
+   .prose {
+     --gap: var(--l);
+     font-family: ui-serif;
+     line-height: var(--line-text);
+   }
+
+   .prose > * {
+     max-width: var(--measure);
+   }
+
+   .prose > * + * {
+     margin-top: var(--gap);
+   }
+
+   .prose :where(h1, h2, h3, h4, h5, h6) {
+     font-family: system-ui;
+     line-height: 1.2;
+     text-wrap: balance;
+   }
+
+   .prose :where(h1) {
+     font-size: clamp(1.8rem, 6vw, 2.7rem);
+   }
+
+   .prose :where(h2) {
+     font-size: clamp(1.35rem, 4vw, 2rem);
+     margin-top: var(--h);
+   }
+
+   .prose :where(ul, ol) {
+     padding-left: 1.4em;
+   }
+
+   .prose :where(li + li) {
+     margin-top: var(--s);
+   }
+
+   .prose :where(figure figcaption) {
+     color: var(--muted);
+     font-size: 0.95em;
+   }
+
+   :where(label) {
+     display: block;
+     font-weight: 600;
+   }
+
+   :where(button, input:not([type=checkbox]):not([type=radio]), select, textarea) {
+     color: inherit;
+     background: var(--surface);
+     border: 1px solid var(--border);
+     padding: var(--s) var(--m);
+     line-height: 1.2;
+   }
+
+   :where(
+     input:not([type]),
+     input[type=text],
+     input[type=search],
+     input[type=email],
+     input[type=password],
+     input[type=url],
+     input[type=tel],
+     input[type=number],
+     select
+   ) {
+     width: 100%;
+     min-width: 0;
+     height: var(--h);
+   }
+
+   :where(textarea) {
+     width: 100%;
+     min-width: 0;
+     min-height: 6rem;
+     resize: vertical;
+   }
+
+   :where(button, input[type=submit], input[type=button]) {
+     background: var(--surface-2);
+     cursor: pointer;
+     height: var(--h);
+   }
+
+   .btn {
+     display: inline-flex;
+     align-items: center;
+     justify-content: center;
+     min-width: 7.5rem;
+     min-height: var(--h);
+     height: auto;
+     padding: 0 var(--m);
+     line-height: 1.2;
+     text-decoration: none;
+   }
+
+   .btn-primary {
+     border-color: color-mix(in oklab, var(--link) 60%, var(--border));
+     background: color-mix(in oklab, var(--link) 14%, var(--surface));
+   }
+
+   .btn-danger {
+     border-color: color-mix(in oklab, #b84a4a 60%, var(--border));
+     background: color-mix(in oklab, #b84a4a 12%, var(--surface));
+   }
+
+   :where(table) {
+     width: 100%;
+     border-collapse: collapse;
+   }
+
+   :where(th, td) {
+     border: 1px solid var(--border);
+     padding: 0.45em 0.65em;
+     vertical-align: top;
+   }
+
+   :where(th) {
+     text-align: left;
    }
 
    .flow {
-     --gap: var(--m);
+     --gap: var(--s);
      > * + * {
        margin-top: var(--gap);
      }
@@ -61,7 +248,7 @@
      --min: 20vw;
      display: grid;
      grid-template-columns: repeat(var(--fit), minmax(min(100%, var(--min)), 1fr));
-     gap: var(--m);
+     gap: var(--s);
      > * {
        container: var(--container, item) / inline-size;
      }
@@ -71,11 +258,9 @@
      --min: 20vw;
      display: flex;
      flex-wrap: wrap;
-     gap: var(--m);
+     gap: var(--s);
      > * {
        flex: 1 1 var(--min);
-     }
-     > * {
        container: var(--container, item) / inline-size;
      }
    }
@@ -87,9 +272,10 @@
      grid-template-columns: var(--columns);
      grid-auto-flow: columns;
      place-items: stretch;
-     gap: var(--m);
+     gap: var(--s);
      > * {
-       min-width: 0; min-height: 0;
+       min-width: 0;
+       min-height: 0;
      }
    }
 
@@ -98,15 +284,15 @@
      display: grid;
      grid-template-rows: var(--rows);
      place-content: stretch;
-     gap: var(--m);
+     gap: var(--s);
      > * {
-       min-width: 0; min-height: 0;
+       min-width: 0;
+       min-height: 0;
      }
    }
 
    .stack {
      display: grid;
-     place-content: center;
      > * {
        grid-area: 1 / 1;
      }
@@ -122,7 +308,7 @@
      display: flex;
      overflow-x: auto;
      overflow-y: hidden;
-     gap: var(--m);
+     gap: var(--s);
      scroll-snap-type: x mandatory;
      scrollbar-width: none;
      > * {
@@ -143,7 +329,7 @@
 
    .container {
      --min: 80ch;
-     --gap: 0.5rem;
+     --gap: var(--m);
      width: min(var(--min), 100% - (var(--gap) * 2));
      margin: 0 auto;
    }

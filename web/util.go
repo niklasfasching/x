@@ -11,13 +11,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/niklasfasching/x/web/server"
 )
 
+type ReplyHandler func(http.ResponseWriter, *http.Request) (int, any)
 type ErrHandler func(http.ResponseWriter, *http.Request) (int, error)
 type JSONHandler func(http.ResponseWriter, *http.Request) (int, any)
+
+func (f ReplyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) { Reply(w, r, f) }
+func (f ErrHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)   { ReplyErr(w, r, f) }
+func (f JSONHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)  { ReplyJSON(w, r, f) }
 
 type util struct{}
 
@@ -49,28 +55,43 @@ func Assets(dynamic bool) fs.FS {
 	panic(fmt.Errorf("could not find (replace) path for module"))
 }
 
-func (f ErrHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func ReplyErr(w http.ResponseWriter, r *http.Request, f func(http.ResponseWriter, *http.Request) (int, error)) {
 	if code, err := f(w, r); err != nil {
 		http.Error(w, err.Error(), code)
 	}
 }
 
-func (f JSONHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func ReplyJSON(w http.ResponseWriter, r *http.Request, f func(http.ResponseWriter, *http.Request) (int, any)) {
 	code, v := f(w, r)
-	if code == 0 {
+	replyJSON(w, code, v)
+}
+
+func Reply(w http.ResponseWriter, r *http.Request, f func(http.ResponseWriter, *http.Request) (int, any)) {
+	if code, v := f(w, r); code < 0 {
+		return
+	} else if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		replyJSON(w, code, v)
+	} else if code >= 400 {
+		http.Error(w, v.(error).Error(), code)
+	} else {
+		w.WriteHeader(code)
+		if v != nil {
+			fmt.Fprint(w, v)
+		}
+	}
+}
+
+func replyJSON(w http.ResponseWriter, code int, v any) {
+	if code < 0 {
 		return
 	} else if code >= 400 {
-		v = map[string]any{"err": v.(error).Error()}
+		v = map[string]any{"ok": false, "error": v.(error).Error()}
 	} else {
-		v = map[string]any{"result": v}
-	}
-	bs, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		panic(err)
+		v = map[string]any{"ok": true, "result": v}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	w.Write(bs)
+	json.NewEncoder(w).Encode(v)
 }
 
 func AssetHandler(prefix string, dynamic bool) http.Handler {

@@ -5,125 +5,212 @@
       {{ template "[web-layout]" . }}
       {{ template "[assets]" "web-layout-demo" }}
       <style>
-       .resize {
-         resize: horizontal;
-         overflow: hidden;
-         margin-right: 2em;
+       :root {
+         --demo-1: #e2e7ee;
+         --demo-2: #d5dce6;
+         --demo-3: #c8d1dd;
+         --demo-4: #bcc7d5;
+       }
+       @media (prefers-color-scheme: dark) {
+         :root {
+           --demo-1: #2a3342;
+           --demo-2: #313b4c;
+           --demo-3: #394457;
+           --demo-4: #424e63;
+         }
+       }
+       body {
+         padding: calc(var(--l) + var(--m)) 0;
        }
        .placeholder {
-         background: #666;
-         min-height: 5rem;
+         background: var(--demo-1);
+         min-height: 4.5rem;
          display: grid;
          place-content: center;
-         border: 1px solid rgba(255,255,255,0.1);
+         border: 1px dashed var(--border);
        }
       </style>
     </head>
     <body>
-      <main .rows .resize --gap:=2em>
+      <main .container .flow --min:=110ch --gap:=var(--h)>
+        <header .flow>
+          <h1>web-layout demo</h1>
+          <p color:=--muted>This page focuses on layout and spacing, with one optional <code>.prose</code> wrapper for long-form text.</p>
+        </header>
 
         <section .flow>
-          <h1>.grid (Equal Size)</h1>
-          <div .grid>
-            <div .placeholder background:=#ccc>1</div>
-            <div .placeholder background:=#bbb>2</div>
-            <div .placeholder background:=#aaa>3</div>
-            <div .placeholder background:=#999>4</div>
-          </div>
-        </section>
+          <h2>Layout Primitives</h2>
+          <div .flow --gap:="calc(var(--l) + var(--m))">
+            <div .flow>
+              <h3>.grid</h3>
+              <div .grid --min=11ch>
+                <div .placeholder background:=--demo-1>1</div>
+                <div .placeholder background:=--demo-2>2</div>
+                <div .placeholder background:=--demo-3>3</div>
+                <div .placeholder background:=--demo-4>4</div>
+              </div>
+            </div>
 
-        <section .flow>
-          <h1>.flex (Intrinsic)</h1>
-          <div .flex --min=10ch>
-            <div .placeholder flex:=1 background:=#ccc>Flex: 1</div>
-            <div .placeholder flex:="0 0 15ch" background:=#bbb>Fixed 15ch</div>
-            <div .placeholder flex:=2 background:=#aaa>Flex: 2</div>
-          </div>
-        </section>
+            <div .flow>
+              <h3>.flex</h3>
+              <div .flex --min=10ch>
+                <div .placeholder flex:=1 background:=--demo-2>Flex: 1</div>
+                <div .placeholder flex:="0 0 14ch" background:=--demo-4>Fixed</div>
+                <div .placeholder flex:=2 background:=--demo-3>Flex: 2</div>
+              </div>
+            </div>
 
-        <section .flow>
-          <h1>.columns (Sidebar)</h1>
-          <div .columns:="200px 1fr" height:=200px>
-            <div .placeholder background:=#ccc>Fixed (200px)</div>
-            <div .placeholder background:=#aaa>Fluid (1fr)</div>
-          </div>
-        </section>
+            <div .grid --min=28ch>
+              <div .flow>
+                <h3>.columns</h3>
+                <div .columns:="14ch 1fr" height:=9rem>
+                  <div .placeholder background:=--demo-4>Sidebar</div>
+                  <div .placeholder background:=--demo-2>Main</div>
+                </div>
+              </div>
+              <div .flow>
+                <h3>.rows</h3>
+                <div .rows:="auto 1fr auto" height:=9rem>
+                  <div .placeholder min-height:=auto background:=--demo-4>Head</div>
+                  <div .placeholder background:=--demo-2>Body</div>
+                  <div .placeholder min-height:=auto background:=--demo-3>Foot</div>
+                </div>
+              </div>
+            </div>
 
-        <section .flow>
-          <h1>.rows (Vertical Layout)</h1>
-          <div .rows:="auto 1fr auto" height:=300px border:="1px solid #333">
-             <div .placeholder background:=#ccc min-height:=auto>Header (auto)</div>
-             <div .placeholder background:=#aaa>Content (1fr)</div>
-             <div .placeholder background:=#ccc min-height:=auto>Footer (auto)</div>
-          </div>
-        </section>
-
-        <section .flow>
-           <h1>.cluster (Wrapping Group)</h1>
-           <div .cluster .resize width:=max-content padding:=1em>
-             <div .placeholder width:=5rem background:=#ccc min-height:=2rem>Tag 1</div>
-             <div .placeholder width:=6rem background:=#bbb min-height:=2rem>Tag 2</div>
-             <div .placeholder width:=4rem background:=#aaa min-height:=2rem>Tag 3</div>
-             <div .placeholder width:=7rem background:=#999 min-height:=2rem>Tag 4</div>
-           </div>
-        </section>
-
-        <section .flow>
-           <h1>.center (Intrinsic)</h1>
-           <div .center background:=#333 padding:=1rem>
-             <div .placeholder background:=#ccc>Centered Box</div>
-           </div>
-        </section>
-
-        <section .flow>
-          <h1>.reel (Scroller)</h1>
-          <div .reel>
-            <div .placeholder width:=60% background:=#ccc>Slide 1</div>
-            <div .placeholder width:=60% background:=#bbb>Slide 2</div>
-            <div .placeholder width:=60% background:=#aaa>Slide 3</div>
-            <div .placeholder width:=60% background:=#999>Slide 4</div>
-          </div>
-        </section>
-
-        <section .flow>
-          <h1>.stack (Overlay)</h1>
-          <div .stack height:=200px border:="1px solid #333">
-            <div .placeholder background:=#eee>Background Layer</div>
-            <div .center>
-              <div padding:=1rem background:=white border:="1px solid #000" color:=black>
-                <strong>Overlay Content</strong>
+            <div .flow>
+              <h3>.cluster / .reel / .stack</h3>
+              <div .cluster --cluster-gap=0.5em>
+                <span border:="1px solid --border" padding:="0.15em 0.5em">alpha</span>
+                <span border:="1px solid --border" padding:="0.15em 0.5em">beta</span>
+                <span border:="1px solid --border" padding:="0.15em 0.5em">gamma</span>
+                <span border:="1px solid --border" padding:="0.15em 0.5em">delta</span>
+                <span border:="1px solid --border" padding:="0.15em 0.5em">epsilon</span>
+              </div>
+              <div .reel>
+                <div .placeholder width:=55% background:=--demo-2>Slide 1</div>
+                <div .placeholder width:=55% background:=--demo-3>Slide 2</div>
+                <div .placeholder width:=55% background:=--demo-4>Slide 3</div>
+              </div>
+              <div .stack height:=10rem>
+                <div .placeholder background:=--demo-3>Background</div>
+                <div .center>
+                  <div border:="1px solid --border" padding:=0.5rem>Overlay</div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
         <section .flow>
-          <h1>.container (Max Width)</h1>
-          <div .container background:=#888 padding:=1rem>
-             This box is constrained to 80ch max-width. Resize window to see.
+          <h2>Content</h2>
+          <div .grid --min=34ch --gap:=var(--l)>
+            <article .prose>
+              <h1>Flow Text</h1>
+              <p>
+                <code>.prose</code> gives long-form text readable rhythm while everything else stays utility-first.
+              </p>
+              <h2>Scoped Defaults</h2>
+              <p>
+                Use it only around article-like content and keep pages dense by default.
+              </p>
+              <ul>
+                <li>Consistent measure and spacing</li>
+                <li>Legible code and pre blocks</li>
+                <li>Minimal heading hierarchy</li>
+              </ul>
+              <blockquote>
+                One wrapper keeps typography concerns local.
+              </blockquote>
+              <pre><code>.prose > * + * { margin-top: var(--gap); }</code></pre>
+              <figure .flow --gap:=var(--s)>
+                <div .placeholder min-height:=8rem>Figure Placeholder</div>
+                <figcaption>Captions follow prose rhythm.</figcaption>
+              </figure>
+            </article>
+
+            <div .flow --gap:=var(--l)>
+              <form .flow border:="1px solid --border" padding:=--l>
+                <h3>Filters</h3>
+                <label .flow --gap:=var(--s)>
+                  Query
+                  <input type=text name=q value=weekly-report>
+                </label>
+                <div .columns:="1fr 1fr" --gap:=var(--s)>
+                  <label .flow --gap:=var(--s)>
+                    Status
+                    <select name=status>
+                      <option value=all selected>All</option>
+                      <option value=ok>OK</option>
+                      <option value=failed>Failed</option>
+                    </select>
+                  </label>
+                  <label .flow --gap:=var(--s)>
+                    Owner
+                    <input type=text name=owner value=api-worker>
+                  </label>
+                </div>
+                <label .cluster --cluster-gap=0.5em>
+                  <input type=checkbox checked>
+                  Include archived
+                </label>
+                <div .cluster --cluster-gap=0.5em>
+                  <button type=button>Apply</button>
+                  <button type=button>Reset</button>
+                </div>
+              </form>
+
+              <div .flow border:="1px solid --border" padding:=--l>
+                <h3>Jobs</h3>
+                <div overflow:=auto>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Status</th>
+                        <th>Owner</th>
+                        <th>Updated</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr><td>job-1042</td><td>running</td><td>api-worker</td><td>2m ago</td></tr>
+                      <tr><td>job-1039</td><td>queued</td><td>scheduler</td><td>4m ago</td></tr>
+                      <tr><td>job-1031</td><td>failed</td><td>etl</td><td>14m ago</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
         <section .flow>
-            <h1>Text Utilities</h1>
-            <div .grid --min=20ch>
-                <div .flow>
-                   <strong>.ellipsis (--lines=2)</strong>
-                   <p .ellipsis --lines=2 background:=#999 width:=30%>
-                     This is a very long paragraph that should be truncated after two lines
-                     of text to demonstrate the ellipsis utility class working correctly in
-                     this context. It keeps going and going to ensure overflow.
-                   </p>
-                </div>
-                <div .flow>
-                   <strong>.break</strong>
-                   <div .break width:=10ch border:="1px solid red">
-                     http://superlongdomainname.com
-                   </div>
-                </div>
+          <h2>Text Utilities</h2>
+          <div .grid --min=24ch>
+            <div .flow>
+              <strong>.ellipsis (--lines=2)</strong>
+              <p .ellipsis --lines=2 border:="1px solid --border" width:=24ch padding:=0.5em>
+                This paragraph gets truncated after two lines. It is useful for compact cards
+                and keeps rows aligned when content length varies.
+              </p>
             </div>
+            <div .flow>
+              <strong>.break</strong>
+              <div .break width:=10ch border:="1px solid --border" padding:=0.5em>
+                http://superlongdomainname.com
+              </div>
+            </div>
+          </div>
+          <p color:=--muted>
+            One-off spacing or sizing is usually fine inline with htmpl directives:
+            <code>gap:=1em</code>, <code>padding:=1rem</code>, <code>--min:=16ch</code>.
+          </p>
+          <div .flex gap:=1em --min=10ch>
+            <div .placeholder>gap:=1em</div>
+            <div .placeholder>no extra helper</div>
+            <div .placeholder>still readable</div>
+          </div>
         </section>
-
       </main>
     </body>
   </html>

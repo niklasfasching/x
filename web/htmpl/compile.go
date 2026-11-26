@@ -29,48 +29,6 @@ type Template struct {
 	Sources map[string]string
 }
 
-var templateErrRe = regexp.MustCompile(`template: (.*?):(\d+):`)
-
-func (t *Template) Execute(w io.Writer, data any) error {
-	return t.WrapError(t.Template.Execute(w, data))
-}
-
-func (t *Template) Lookup(name string) *Template {
-	tpl := t.Template.Lookup(name)
-	if tpl == nil {
-		return nil
-	}
-	return &Template{tpl, t.Sources}
-}
-
-func (t *Template) WrapError(err error) error {
-	if err == nil {
-		return nil
-	}
-	m := templateErrRe.FindStringSubmatch(err.Error())
-	if m == nil {
-		return err
-	}
-	name, lineStr := m[1], m[2]
-	line, _ := strconv.Atoi(lineStr)
-	src, ok := t.Sources[name]
-	if !ok {
-		return err
-	}
-	lines := strings.Split(src, "\n")
-	start, end := max(0, line-10), min(len(lines), line+10)
-	w := &strings.Builder{}
-	fmt.Fprintf(w, "%v\n\n", err)
-	for i := start; i < end; i++ {
-		marker := "  "
-		if i+1 == line {
-			marker = "> "
-		}
-		fmt.Fprintf(w, "%s%3d | %s\n", marker, i+1, lines[i])
-	}
-	return fmt.Errorf("%s", w.String())
-}
-
 type Frame struct {
 	Slots map[string]*Node
 	Calls map[string]int
@@ -78,6 +36,7 @@ type Frame struct {
 	Root bool
 }
 
+var templateErrRe = regexp.MustCompile(`template: (.*?):(\d+):`)
 var isComponentTplName = regexp.MustCompile(`^<[\w-]+>$`).MatchString
 var isAssetTplName = regexp.MustCompile(`^\[[\w-]+\]$`).MatchString
 
@@ -86,8 +45,9 @@ func NewCompiler(processElem func(c *Compiler, f *Frame, n *Node)) *Compiler {
 }
 
 // Compile expands syntax sugar for html in a template and all its subtemplates.
-// - html tag based template calls for for html tags with corresponding <$name> template definitions
-//   i.e. `<foo a="1" b="{{ true }}" />` becomes `{{ template "<foo>" {a: "1", b: true} }}`
+//   - html tag based template calls for for html tags with corresponding <$name> template definitions
+//     i.e. `<foo a="1" b="{{ true }}" />` becomes `{{ template "<foo>" {a: "1", b: true} }}`
+//
 // Inlining templates technically "leaks" variables of the surrounding scope of the callsite
 // to the component template. However, templates are first parsed and compiled un-inlined
 // by html/template, and references to variables outside the scope of the component template
@@ -98,7 +58,15 @@ func (c *Compiler) Compile(tpl *template.Template) (t *Template, err error) {
 			err = r.(error)
 		}
 	}()
-	tpl.Delims("{{", "}}").Funcs(DefaultFuncs)
+	tpl.Delims("{{", "}}").Funcs(DefaultFuncs).Funcs(template.FuncMap{
+		"js": func(templateName string, data any) (template.HTML, error) {
+			w := &strings.Builder{}
+			err := tpl.ExecuteTemplate(w, templateName, data)
+			js := strings.TrimSpace(w.String())
+			js = strings.TrimSuffix(strings.TrimPrefix(js, "<script>"), "</script>")
+			return template.HTML(strings.TrimSpace(js)), err
+		},
+	})
 	for _, tpl := range c.SortedTemplates(tpl.Templates()) {
 		name := tpl.Name()
 		if !isComponentTplName(name) {
@@ -126,8 +94,7 @@ func (c *Compiler) Compile(tpl *template.Template) (t *Template, err error) {
 		c.Sources[name] = c.RenderHTML(nt)
 		if _, err := tpl.Parse(c.Sources[name]); err != nil {
 			panic(fmt.Errorf(`failed to parse component %q: %w`, name, err))
-		}
-		if _, err := tpl.New("[assets]" + name).Parse(c.RenderHTML(rest...)); err != nil {
+		} else if _, err := tpl.New("[assets]" + name).Parse(c.RenderHTML(rest...)); err != nil {
 			panic(fmt.Errorf(`failed to parse component %q: %w`, "[assets]"+name, err))
 		}
 	}
@@ -172,6 +139,14 @@ func (c *Compiler) Compile(tpl *template.Template) (t *Template, err error) {
 		panic(fmt.Errorf(`failed to parse "[assets]": %w`, err))
 	}
 	return &Template{tpl, c.Sources}, nil
+}
+
+func (c *Compiler) MustCompile(t *template.Template) *Template {
+	ht, err := c.Compile(t)
+	if err != nil {
+		panic(err)
+	}
+	return ht
 }
 
 func (c *Compiler) Walk(tpl *template.Template, ns []*Node, f *Frame) {
@@ -365,4 +340,44 @@ func (c *Compiler) NamespaceVars(n parse.Node, prefix string) {
 	case *parse.ChainNode:
 		c.NamespaceVars(n.Node, prefix)
 	}
+}
+
+func (t *Template) Execute(w io.Writer, data any) error {
+	return t.WrapError(t.Template.Execute(w, data))
+}
+
+func (t *Template) Lookup(name string) *Template {
+	tpl := t.Template.Lookup(name)
+	if tpl == nil {
+		return nil
+	}
+	return &Template{tpl, t.Sources}
+}
+
+func (t *Template) WrapError(err error) error {
+	if err == nil {
+		return nil
+	}
+	m := templateErrRe.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	name, lineStr := m[1], m[2]
+	line, _ := strconv.Atoi(lineStr)
+	src, ok := t.Sources[name]
+	if !ok {
+		return err
+	}
+	lines := strings.Split(src, "\n")
+	start, end := max(0, line-10), min(len(lines), line+10)
+	w := &strings.Builder{}
+	fmt.Fprintf(w, "%v\n\n", err)
+	for i := start; i < end; i++ {
+		marker := "  "
+		if i+1 == line {
+			marker = "> "
+		}
+		fmt.Fprintf(w, "%s%3d | %s\n", marker, i+1, lines[i])
+	}
+	return fmt.Errorf("%s", w.String())
 }

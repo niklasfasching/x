@@ -66,5 +66,102 @@
       "SelfClosing": false,
       "Children": null
     }
+  ],
+  "non-html/test-title-actions/calls": {},
+  "non-html/test-title-actions/nodes": [
+    {
+      "Type": 1,
+      "Tag": "",
+      "Text": "
+	  ",
+      "Attrs": null,
+      "SelfClosing": false,
+      "Children": null
+    },
+    {
+      "Type": 3,
+      "Tag": "t:action",
+      "Text": "",
+      "Attrs": [
+        {
+          "Namespace": "",
+          "Key": "pipe",
+          "Val": "{{4}}"
+        }
+      ],
+      "SelfClosing": true,
+      "Children": null
+    },
+    {
+      "Type": 1,
+      "Tag": "",
+      "Text": "
+	  ",
+      "Attrs": null,
+      "SelfClosing": false,
+      "Children": null
+    },
+    {
+      "Type": 3,
+      "Tag": "title",
+      "Text": "",
+      "Attrs": null,
+      "SelfClosing": false,
+      "Children": [
+        {
+          "Type": 1,
+          "Tag": "",
+          "Text": "",
+          "Attrs": null,
+          "SelfClosing": false,
+          "Children": null
+        },
+        {
+          "Type": 3,
+          "Tag": "t:action",
+          "Text": "",
+          "Attrs": [
+            {
+              "Namespace": "",
+              "Key": "pipe",
+              "Val": "{{5}}"
+            }
+          ],
+          "SelfClosing": true,
+          "Children": null
+        },
+        {
+          "Type": 1,
+          "Tag": "",
+          "Text": " - ",
+          "Attrs": null,
+          "SelfClosing": false,
+          "Children": null
+        },
+        {
+          "Type": 3,
+          "Tag": "t:action",
+          "Text": "",
+          "Attrs": [
+            {
+              "Namespace": "",
+              "Key": "pipe",
+              "Val": "{{6}}"
+            }
+          ],
+          "SelfClosing": true,
+          "Children": null
+        }
+      ]
+    },
+    {
+      "Type": 1,
+      "Tag": "",
+      "Text": "
+	",
+      "Attrs": null,
+      "SelfClosing": false,
+      "Children": null
+    }
   ]
 }

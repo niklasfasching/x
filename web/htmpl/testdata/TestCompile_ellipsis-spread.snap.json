@@ -55,7 +55,7 @@
     {
       "Type": 1,
       "Tag": "",
-      "Text": " -",
+      "Text": " - ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -78,7 +78,7 @@
       "Type": 1,
       "Tag": "",
       "Text": " == nested value
-	    -",
+	    - ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -101,7 +101,7 @@
       "Type": 1,
       "Tag": "",
       "Text": " == value-of-b
-	    -",
+	    - ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null
@@ -124,7 +124,7 @@
       "Type": 1,
       "Tag": "",
       "Text": " == 42
-	    -",
+	    - ",
       "Attrs": null,
       "SelfClosing": false,
       "Children": null

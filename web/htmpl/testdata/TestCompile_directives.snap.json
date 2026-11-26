@@ -180,6 +180,39 @@
     },
     {
       "Type": 3,
+      "Tag": "div",
+      "Text": "",
+      "Attrs": [
+        {
+          "Namespace": "",
+          "Key": "background:",
+          "Val": "--surface-2"
+        },
+        {
+          "Namespace": "",
+          "Key": "border:",
+          "Val": "1px solid --border-color"
+        },
+        {
+          "Namespace": "",
+          "Key": ".panel:",
+          "Val": "--surface-2"
+        }
+      ],
+      "SelfClosing": true,
+      "Children": null
+    },
+    {
+      "Type": 1,
+      "Tag": "",
+      "Text": "
+	  ",
+      "Attrs": null,
+      "SelfClosing": false,
+      "Children": null
+    },
+    {
+      "Type": 3,
       "Tag": "self-closing-works",
       "Text": "",
       "Attrs": null,

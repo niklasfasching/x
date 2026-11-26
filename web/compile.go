@@ -113,9 +113,9 @@ func (h *H) BaseTemplate() (*template.Template, error) {
 	)
 }
 
-func (h *H) HandleTemplate(pattern string, t *template.Template) {
+func (h *H) handleTemplate(m *http.ServeMux, pattern string, t *template.Template) {
 	pattern, contentType, pathKeys := h.templatePattern(pattern)
-	h.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		if name := r.URL.Query().Get("debug"); h.Dev && name != "" {
 			log.Println("TODO TEMPLATE", t.Lookup(cmp.Or(name, t.Name())).Tree.Root)
 		}
@@ -124,19 +124,20 @@ func (h *H) HandleTemplate(pattern string, t *template.Template) {
 	})
 }
 
-func (h *H) Register(ts []*template.Template) {
-	h.ServeMux = http.ServeMux{}
-	h.Handle("/", http.FileServer(&server.FilterFS{
+func (h *H) Mux(ts []*template.Template) *http.ServeMux {
+	m := &http.ServeMux{}
+	m.Handle("/", http.FileServer(&server.FilterFS{
 		FileSystem: http.FS(h.FS),
 		Filter:     func(name string) bool { return strings.HasSuffix(name, tplExt) },
 	}))
 	for _, t := range ts {
 		for _, t := range t.Templates() {
 			if p, _, _ := h.templatePattern(t.Name()); p != "" {
-				h.HandleTemplate(p, t)
+				h.handleTemplate(m, p, t)
 			}
 		}
 	}
+	return m
 }
 
 func (h *H) TestTemplates() (map[string]*template.Template, error) {

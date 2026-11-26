@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package web
 
 import (
@@ -14,7 +12,10 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/exp/slices"
 )
@@ -31,7 +32,7 @@ type H struct {
 	T *template.Template
 	fs.FS
 	Dev bool
-	http.ServeMux
+	mux atomic.Pointer[http.ServeMux]
 }
 
 var TemplateExitErr = fmt.Errorf("render partial template")
@@ -39,6 +40,7 @@ var TemplateHandledErr = fmt.Errorf("skip template rendering")
 var camelToKebabRe = regexp.MustCompile("([a-z0-9])([A-Z])")
 
 func (h *H) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	mux := h.mux.Load()
 	if h.Dev {
 		ts, err := h.Compile()
 		if err != nil {
@@ -46,9 +48,9 @@ func (h *H) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, "%v", err)
 			return
 		}
-		h.Register(ts)
+		mux = h.Mux(ts)
 	}
-	h.ServeMux.ServeHTTP(w, r)
+	mux.ServeHTTP(w, r)
 }
 
 func NewHandler(t *template.Template, tfs fs.FS, dev bool) *H {
@@ -58,7 +60,7 @@ func NewHandler(t *template.Template, tfs fs.FS, dev bool) *H {
 		if err != nil {
 			panic(err)
 		}
-		h.Register(ts)
+		h.mux.Store(h.Mux(ts))
 	}
 	return h
 }
@@ -139,7 +141,8 @@ func (c *Context) InvalidateBFCache() {
 	// https://github.com/fergald/explainer-bfcache-ccns
 	// https://web.dev/articles/bfcache
 	c.ResponseWriter.Header().Set("Cache-Control", "no-store")
-	http.SetCookie(c.ResponseWriter, &http.Cookie{Name: "no-store", Secure: true, HttpOnly: true})
+	http.SetCookie(c.ResponseWriter, &http.Cookie{Name: "no-store", Path: "/",
+		Value: strconv.FormatInt(time.Now().UnixNano(), 36), Secure: true, HttpOnly: true})
 }
 
 func (c *Context) Exit() (any, error) {

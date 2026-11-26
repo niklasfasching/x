@@ -3,7 +3,9 @@ package web
 import (
 	"html/template"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -60,9 +62,26 @@ func TestFindTemplateSets(t *testing.T) {
 	for _, p := range paths {
 		fs[p] = &fstest.MapFile{}
 	}
-	sets, err := findTemplateSets(fs, []string{".gohtml"})
+	sets, err := findTemplateSets(fs, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	snap.Snap(t, sets)
+}
+
+func TestDevConcurrentRequests(t *testing.T) {
+	h := NewHandler(template.New(""), fstest.MapFS{
+		"app.gohtml": {Data: []byte(`{{ define "GET /{$}" }}ok{{ end }}`)},
+	}, true)
+	wg := sync.WaitGroup{}
+	for range 20 {
+		wg.Go(func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+			if w.Code != 200 || w.Body.String() != "ok" {
+				t.Errorf("got %d %q", w.Code, w.Body.String())
+			}
+		})
+	}
+	wg.Wait()
 }

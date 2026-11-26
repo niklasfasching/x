@@ -12,10 +12,7 @@ import (
 )
 
 func TestServer(t *testing.T) {
-	email := "admin@example.com"
-	if _, err := New(email, GeneratePrivateKey()); err != nil {
-		t.Fatal(err)
-	} else if _, err := New(email, ""); err == nil {
+	if err := Send("admin@example.com", "", Sub{}, map[string]string{"x": "y"}); err == nil {
 		t.Fatal("expected error on invalid pem")
 	}
 
@@ -32,10 +29,10 @@ func TestServer(t *testing.T) {
 		w.WriteHeader(201)
 	}))
 	defer srv.Close()
-	s, _ := New("admin@test", GeneratePrivateKey())
+	priv := GeneratePrivateKey()
 	sub := Sub{Endpoint: srv.URL + "/push/123", UserID: "u1"}
 	sub.Keys.P256dh, sub.Keys.Auth = clientPub, authSecret
-	if err := s.Send(sub, []byte(`{"hello":"world"}`)); err != nil {
+	if err := Send("admin@test", priv, sub, map[string]string{"hello": "world"}); err != nil {
 		t.Fatal(err)
 	}
 

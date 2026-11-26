@@ -12,7 +12,7 @@ import (
 var DefaultFuncs = template.FuncMap{"list": List, "dict": Dict}
 
 var attrKeyDirectiveRe = regexp.MustCompile(`^([\[#.-]+)?(.*?)([:?\]]+)?$`)
-var attrValStyleVarRe = regexp.MustCompile(`(--\w+)`)
+var attrValStyleVarRe = regexp.MustCompile(`(--[\w-]+)`)
 var kebabToCamelRe = regexp.MustCompile("-(.)")
 var camelToKebabRe = regexp.MustCompile("([a-z0-9])([A-Z])")
 
@@ -54,6 +54,7 @@ func ProcessDirectives(c *Compiler, p *Frame, n *Node) {
 		case pre == ".": // add class k
 			kvs["class"] += " " + k
 		case pre == "-" || pre == "--": // set --var k to v
+			v = attrValStyleVarRe.ReplaceAllString(v, "var($1)")
 			kvs["style"] += "; --" + k + ": " + v + ";"
 		case suf == "?": // set html attribute k if v evaluates to true
 			kvs[""] += c.FmtPlaceholder("{{ if %s -}} %s {{- end }}", c.ExpandString(a.Val), k)

@@ -12,7 +12,12 @@
             clearTimeout(event.target._debounce);
             event.target._debounce = setTimeout(() => event.target.form.requestSubmit(), delay);
           }
-1
+          window.$back = function() {
+            const i = navigation.currentEntry.index, prev = navigation.entries().findLast(
+              (e) => e.index < i && new URL(e.url).pathname !== location.pathname);
+            prev ? navigation.traverseTo(prev.key) : location.replace("/");
+          }
+
           // heavily inspired by htmz and triptych
           const submit = async (el, url, method, data) => {
             const opts = {method: method || "GET"};
@@ -23,9 +28,9 @@
               const res = await fetch(url, opts);
               const innerHTML = await res.text();
               if (!res.ok) throw new Error(`${res.status}: ${innerHTML}`);
-              if (res.headers.get('x-redirect')) {
-                return void (location.href = res.headers.get('x-redirect'));
-              }
+              const to = res.headers.get('x-redirect');
+              if (to === "back") return void $back();
+              else if (to) return void (location.href = to);
               const t = Object.assign(document.createElement("template"), {innerHTML});
               t.content.querySelectorAll("[x-id]").forEach((el) => {
                 document.querySelector(`[x-id="${el.getAttribute("x-id")}"]`)?.replaceWith(el);

@@ -44,13 +44,13 @@
   {{if eq . "<component>"}}
   {{template "[css-reset]" .}}
   {{template "[css-utilities]" .}}
-  {{end}}{{if eq . "[css-utilities]"}}
+  {{else}}{{if eq . "[css-utilities]"}}
   {{template "[css-reset]" .}}
-  {{end}}{{if eq . "test-assets"}}
+  {{else}}{{if eq . "test-assets"}}
   {{template "[css-reset]" .}}
   {{template "[css-utilities]" .}}
   {{template "[assets]<component>" .}}
-  {{end}}
+  {{else}} "{{.}}" {{index "unknown [asset]" -1}}{{end}}{{end}}{{end}}
 </noscript>
 
 <noscript name="assets/test-assets/executed">

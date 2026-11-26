@@ -2,6 +2,7 @@ package push
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
@@ -12,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -29,10 +31,7 @@ import (
 // https://www.dr-lex.be/info-stuff/web-push.html
 // https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/
 
-type Server struct {
-	Email, Pub string
-	Priv       *ecdsa.PrivateKey
-}
+var Email string
 
 type Sub struct {
 	UserID   string `json:"userId"`
@@ -59,22 +58,18 @@ func PublicKey(privateKeyPEM string) string {
 	return base64.RawURLEncoding.EncodeToString(marshalPublicKey(k))
 }
 
-func New(email, privateKeyPEM string) (*Server, error) {
+func Send(email, privateKeyPEM string, sub Sub, body any) error {
+	const DefaultTTL = "86400"
 	k, err := parsePrivateKey(privateKeyPEM)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &Server{
-		Email: email,
-		Priv:  k,
-		Pub:   base64.RawURLEncoding.EncodeToString(marshalPublicKey(k)),
-	}, nil
-}
-
-func (s *Server) Send(sub Sub, body []byte) error {
-	const DefaultTTL = "86400"
-
-	payload, err := s.encrypt(sub, body)
+	pub := base64.RawURLEncoding.EncodeToString(marshalPublicKey(k))
+	bs, err := encodeBody(body)
+	if err != nil {
+		return err
+	}
+	payload, err := encrypt(sub, bs)
 	if err != nil {
 		return err
 	}
@@ -82,7 +77,7 @@ func (s *Server) Send(sub Sub, body []byte) error {
 	if err != nil {
 		return err
 	}
-	jwt, err := s.signVapid(u.Scheme + "://" + u.Host)
+	jwt, err := signVapid(cmp.Or(email, Email), k, u.Scheme+"://"+u.Host)
 	if err != nil {
 		return err
 	}
@@ -90,9 +85,9 @@ func (s *Server) Send(sub Sub, body []byte) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", fmt.Sprintf("vapid t=%s, k=%s", jwt, s.Pub))
-	req.Header.Set("Crypto-Key", "p256ecdsa="+s.Pub)
-	req.Header.Set("VAPID", "k="+s.Pub)
+	req.Header.Set("Authorization", fmt.Sprintf("vapid t=%s, k=%s", jwt, pub))
+	req.Header.Set("Crypto-Key", "p256ecdsa="+pub)
+	req.Header.Set("VAPID", "k="+pub)
 	req.Header.Set("TTL", DefaultTTL)
 	req.Header.Set("Content-Encoding", "aes128gcm")
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -111,11 +106,17 @@ func (s *Server) Send(sub Sub, body []byte) error {
 	return nil
 }
 
-func (s *Server) ExportKey() string {
-	return encodePrivateKey(s.Priv)
+func encodeBody(v any) ([]byte, error) {
+	if bs, ok := v.([]byte); ok {
+		return bs, nil
+	}
+	if s, ok := v.(string); ok {
+		return []byte(s), nil
+	}
+	return json.Marshal(v)
 }
 
-func (s *Server) encrypt(sub Sub, body []byte) (io.Reader, error) {
+func encrypt(sub Sub, body []byte) (io.Reader, error) {
 	clientPub, err := decode64(sub.Keys.P256dh)
 	if err != nil {
 		return nil, err
@@ -173,17 +174,16 @@ func (s *Server) encrypt(sub Sub, body []byte) (io.Reader, error) {
 	return bytes.NewReader(h), nil
 }
 
-func (s *Server) signVapid(aud string) (string, error) {
-	sub := s.Email
-	if sub == "" {
-		return "", fmt.Errorf("webpush: invalid or empty email: %q", sub)
+func signVapid(email string, k *ecdsa.PrivateKey, aud string) (string, error) {
+	if email == "" {
+		return "", fmt.Errorf("webpush: invalid or empty email: %q", email)
 	}
 	h := base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"JWT","alg":"ES256"}`))
 	x := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(
 		`{"aud":"%s","exp":%d,"sub":"mailto:%s"}`,
-		aud, time.Now().Add(12*time.Hour).Unix(), sub)))
+		aud, time.Now().Add(12*time.Hour).Unix(), email)))
 	hash := sha256.Sum256([]byte(h + "." + x))
-	r, sig, err := ecdsa.Sign(rand.Reader, s.Priv, hash[:])
+	r, sig, err := ecdsa.Sign(rand.Reader, k, hash[:])
 	if err != nil {
 		return "", err
 	}

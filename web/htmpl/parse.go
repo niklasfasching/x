@@ -14,6 +14,7 @@ import (
 type Context struct {
 	Placeholders map[string]parse.Node
 	id           int
+	isSVG        bool
 }
 
 type Node struct {
@@ -84,10 +85,15 @@ func (c *Context) ParseHTML(z *html.Tokenizer, isRaw bool) (ns []*Node) {
 				ns = append(ns, c.ExpandTextNode(txt, ms)...)
 			}
 		} else if t == html.StartTagToken || t == html.SelfClosingTagToken {
+			raw := bytes.Clone(z.Raw())
 			tag, more := z.TagName()
+			isSVG := c.isSVG || string(tag) == "svg"
 			n := &Node{Type: html.ElementNode, Tag: string(tag)}
+			if isSVG {
+				n.Tag = string(raw[1 : 1+len(tag)])
+			}
 			n.SelfClosing = t == html.SelfClosingTagToken || voidTags[n.Tag]
-			for k, v := []byte{}, []byte{}; more; {
+			for k, v, j := []byte{}, []byte{}, 1+len(tag); more; {
 				k, v, more = z.TagAttr()
 				// https://github.com/golang/go/issues/64330
 				// https://github.com/golang/net/commit/e1fcd82/
@@ -99,10 +105,16 @@ func (c *Context) ParseHTML(z *html.Tokenizer, isRaw bool) (ns []*Node) {
 						v, n.SelfClosing = v[:len(v)-1], true
 					}
 				}
+				if isSVG {
+					k, j = svgCase(raw, k, j)
+				}
 				n.Attrs = append(n.Attrs, html.Attribute{Key: string(k), Val: string(v)})
 			}
 			if !n.SelfClosing {
+				prev := c.isSVG
+				c.isSVG = isSVG
 				n.Children = c.ParseHTML(z, rawTags[n.Tag])
+				c.isSVG = prev
 			}
 			ns = append(ns, n)
 		} else if t == html.DoctypeToken {
@@ -224,7 +236,7 @@ func (c *Context) collapseSpace(s string) (trimmed, lPad, rPad string) {
 
 func (c *Context) renderHTML(w *strings.Builder, ns []*Node, lvl int, isRaw, isSVG bool) bool {
 	indent, isEmpty, prevType := strings.Repeat("  ", lvl), true, html.ElementNode
-	for _, n := range ns {
+	for i, n := range ns {
 		switch n.Type {
 		case html.DoctypeNode:
 			fmt.Fprintf(w, "<!DOCTYPE %s>", n.Text)
@@ -234,6 +246,8 @@ func (c *Context) renderHTML(w *strings.Builder, ns []*Node, lvl int, isRaw, isS
 				continue
 			} else if prevType != html.TextNode {
 				fmt.Fprintf(w, "\n%s%s%s", indent, s, rPad)
+			} else if i+1 < len(ns) && ns[i+1].Tag == "t:action" {
+				fmt.Fprintf(w, "%s%s%s", lPad, s, rPad)
 			} else {
 				fmt.Fprintf(w, "%s%s", lPad, s)
 			}
@@ -328,4 +342,12 @@ func (n Node) Attr(k string) (a html.Attribute) {
 		}
 	}
 	return a
+}
+
+func svgCase(raw, k []byte, j int) ([]byte, int) {
+	re := regexp.MustCompile(`(?i)\s(` + regexp.QuoteMeta(string(k)) + `)[\s=/>]`)
+	if m := re.FindSubmatchIndex(raw[j:]); m != nil {
+		return raw[j+m[2] : j+m[3]], j + m[3]
+	}
+	return k, j
 }

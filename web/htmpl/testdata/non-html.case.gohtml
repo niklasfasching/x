@@ -14,6 +14,10 @@
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="black">
     <rect width="100" height="100" fill="white"/>
     <path d="M20,20 H80 V80 H20 Z M35,40 H65 V60 H35 Z"/>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" data-x=" viewbox="/>
+    {{ if .a }}
+      <clipPath id="c" clipPathUnits="objectBoundingBox"/>
+    {{ end }}
   </svg>
 {{ end }}
 
@@ -21,4 +25,9 @@
 {{ define "test-roundtripping" }}
   {{ template "json" . }}
   {{ template "svg" . }}
+{{ end }}
+
+{{ define "test-title-actions" }}
+  {{ $chat := dict "Title" "New Chat" }}
+  <title>{{ .a }} - {{ $chat.Title }}</title>
 {{ end }}

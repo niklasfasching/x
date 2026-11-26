@@ -1,7 +1,9 @@
 package htmpl
 
 import (
+	"cmp"
 	"html/template"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,7 +24,9 @@ func TestCompile(t *testing.T) {
 			sHTML.KeyedSnap(t, "compiled", "err: "+err.Error())
 			return
 		}
-		for _, tpl := range tpl.Templates() {
+		tpls := slices.SortedFunc(slices.Values(tpl.Templates()),
+			func(a, b *template.Template) int { return cmp.Compare(a.Name(), b.Name()) })
+		for _, tpl := range tpls {
 			if !strings.HasPrefix(tpl.Name(), "test-") {
 				continue
 			}
