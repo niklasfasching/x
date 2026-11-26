@@ -1,16 +1,16 @@
-// TODO: remove tag once stable; for sane empty map/slice marshalling
-//go:build goexperiment.jsonv2
-
 package sq
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -26,6 +26,7 @@ type Connection interface {
 type DB struct {
 	*sql.DB
 	ConnectHook func(c *sqlite3.SQLiteConn) error
+	Migrations  []string
 }
 
 type Table[T any] struct {
@@ -34,7 +35,7 @@ type Table[T any] struct {
 }
 
 func New(uri string, migrations []string, f func(c *sqlite3.SQLiteConn) error, ffw int) (*DB, error) {
-	d, driver := &DB{}, "sqlite3"
+	d, driver := &DB{Migrations: migrations}, "sqlite3"
 	if f != nil {
 		driver = fmt.Sprintf("sqlite3-%d", driverIndex)
 		driverIndex++
@@ -56,12 +57,16 @@ func New(uri string, migrations []string, f func(c *sqlite3.SQLiteConn) error, f
 	}
 	log.Println("FFW migrating to new schema...")
 	oldName, query, _ := strings.Cut(uri, "?")
+	if oldName, err = filepath.Abs(oldName); err != nil {
+		return nil, err
+	}
 	newName := oldName + ".tmp"
-	newDB, err := New(newName+"?"+query, migrations, f, 0)
+	newDB, err := New(newName+"?_journal=off&_sync=off&_cache_size=-65536&"+query,
+		migrations, f, 0)
+	defer os.Remove(newName)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(newName)
 	defer newDB.Close()
 	if err := CopyContext(ctx, oldName, d, newDB, ffw == 1); err != nil {
 		return nil, err
@@ -71,22 +76,24 @@ func New(uri string, migrations []string, f func(c *sqlite3.SQLiteConn) error, f
 	return New(uri, migrations, f, 0)
 }
 
-func FuncHook(fs map[string]any) func(c *sqlite3.SQLiteConn) error {
-	all := map[string]any{}
-	maps.Copy(all, defaultFuncs)
-	maps.Copy(all, fs)
-	return func(c *sqlite3.SQLiteConn) error {
-		for name, f := range all {
-			v, isPure := f.(PureFunc)
-			if isPure {
-				f = v.F
-			}
-			if err := c.RegisterFunc(name, f, isPure); err != nil {
-				return err
-			}
-		}
-		return nil
+func (db *DB) DumpJSON(ctx context.Context) (map[string]string, error) {
+	dump := map[string]string{}
+	ts, err := Tables(db, false)
+	if err != nil {
+		return nil, err
 	}
+	for n := range ts {
+		rows, err := QueryMapContext[any](ctx, db, "SELECT * FROM `"+n+"`")
+		if err != nil {
+			return nil, err
+		}
+		bs, err := json.Marshal(rows, jsontext.WithIndent("  "), json.Deterministic(true))
+		if err != nil {
+			return nil, err
+		}
+		dump[n] = string(bs)
+	}
+	return dump, nil
 }
 
 func NewTable[T any](db *DB, name, idCol string) *Table[T] {
@@ -107,11 +114,7 @@ func (t *Table[T]) Insert(or string, v T) (int64, error) {
 }
 
 func (t *Table[T]) InsertContext(ctx context.Context, or string, v T) (int64, error) {
-	idK, idV, kvs := RowMap(v)
-	if rv := reflect.ValueOf(idV); !rv.IsZero() {
-		kvs[idK] = idV
-	}
-	return InsertContext(ctx, t.DB, or, t.name, kvs)
+	return InsertContext(ctx, t.DB, or, t.name, v)
 }
 
 func (t *Table[T]) Modify(id any, f func(*T) error, ks ...string) error {
@@ -171,26 +174,30 @@ func (db *DB) MigrateContext(ctx context.Context, migrations []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create _migrations table: %w", err)
 	}
-	appliedMigrations, err := QueryMapContext[string](ctx, tx, "SELECT sql FROM _migrations")
+	applied, err := QueryContext[string](ctx, tx, "SELECT sql FROM _migrations")
 	if err != nil {
 		return fmt.Errorf("failed to query _migrations: %w", err)
 	}
-	rebuild := len(migrations) != len(appliedMigrations)
-	if !rebuild {
-		for i := range appliedMigrations {
-			rebuild = rebuild || migrations[i] != appliedMigrations[i]["sql"]
+	pending := map[string]bool{}
+	for _, stmt := range migrations {
+		pending[stmt] = true
+	}
+	for _, stmt := range applied {
+		if !pending[stmt] {
+			return &MigrateError{Reason: "rebuild"}
+		}
+		delete(pending, stmt)
+	}
+	for _, stmt := range migrations {
+		if !pending[stmt] {
+			continue
+		}
+		if _, _, err := ExecContext(ctx, tx, stmt); err != nil {
+			return fmt.Errorf("failed to apply migration %q: %w", stmt, err)
+		}
+		if _, _, err := ExecContext(ctx, tx, "INSERT INTO _migrations (sql) VALUES (?)", stmt); err != nil {
+			return fmt.Errorf("failed to record migration %q: %w", stmt, err)
 		}
 	}
-	if !rebuild || len(appliedMigrations) == 0 {
-		for _, stmt := range migrations[len(appliedMigrations):] {
-			if _, _, err := ExecContext(ctx, tx, stmt); err != nil {
-				return fmt.Errorf("failed to apply migration %q: %w", stmt, err)
-			}
-			if _, _, err := ExecContext(ctx, tx, "INSERT INTO _migrations (sql) VALUES (?)", stmt); err != nil {
-				return fmt.Errorf("failed to record migration %q: %w", stmt, err)
-			}
-		}
-		return tx.Commit()
-	}
-	return &MigrateError{Reason: "rebuild"}
+	return tx.Commit()
 }

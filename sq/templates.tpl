@@ -19,7 +19,9 @@ CREATE TRIGGER {{ .name }}_ad AFTER DELETE ON {{ .table }} BEGIN
     VALUES ('delete', old.rowid, {{ range $i, $col := .cols}}{{ if $i }}, {{ end }}old.{{ $col }}{{ end }});
 END;
 
-CREATE TRIGGER {{ .name }}_au AFTER UPDATE ON {{ .table }} BEGIN
+CREATE TRIGGER {{ .name }}_au AFTER UPDATE ON {{ .table }}
+  WHEN {{ range $i, $col := .cols}}{{ if $i }} OR {{ end }}old.{{ $col }} IS NOT new.{{ $col }}{{ end }}
+BEGIN
   INSERT INTO {{ .name }}({{ .name }}, rowid, {{ range $i, $col := .cols}}{{ if $i }}, {{ end }}{{ $col }}{{ end }})
     VALUES ('delete', old.rowid, {{ range $i, $col := .cols}}{{ if $i }}, {{ end }}old.{{ $col }}{{ end }});
   INSERT INTO {{ .name }}(rowid, {{ range $i, $col := .cols}}{{ if $i }}, {{ end }}{{ $col }}{{ end }})

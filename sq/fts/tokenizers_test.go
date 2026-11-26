@@ -4,12 +4,37 @@ package fts_test
 
 import (
 	"database/sql"
-	"log"
+	"fmt"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
-	_ "github.com/niklasfasching/x/sq/fts"
+	"github.com/niklasfasching/x/sq/fts"
 )
+
+func TestPlainProcessorArgument(t *testing.T) {
+	fts.Register("test_snippet", fts.Processor(func(text, arg string, indexes [][2]int) string {
+		return fmt.Sprintf("%s:%v:%s", arg, indexes, text)
+	}))
+	db := newDB(t, "porter plain", []string{"zero alpha beta gamma alpha beta"})
+	defer db.Close()
+	var got string
+	if err := db.QueryRow("SELECT test_snippet(docs, 0, 'toc') FROM docs WHERE docs MATCH ?", "alpha").Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "toc:[[1 1] [4 1]]:zero alpha beta gamma alpha beta"; got != want {
+		t.Fatalf("positions = %v, want %v", got, want)
+	}
+}
+
+func TestProcessorTextWithNUL(t *testing.T) {
+	fts.Register("test_len", fts.Processor(func(text, _ string, _ [][2]int) string { return fmt.Sprint(len(text)) }))
+	db := newDB(t, "porter plain", []string{"alpha \x00 beta"})
+	defer db.Close()
+	got := ""
+	if err := db.QueryRow("SELECT test_len(docs, 0) FROM docs WHERE docs MATCH 'beta'").Scan(&got); err != nil || got != "12" {
+		t.Fatalf("len = %q, %v; want 12", got, err)
+	}
+}
 
 type queryTest struct {
 	count       int
@@ -21,7 +46,10 @@ func TestHTMLTokenizer(t *testing.T) {
 		`<h1 class=foo>Hello World</h1> <p>This is a test of the <b>Go</b> language.</p>`,
 		`<div><span>Another test</span> with mixed Case.</div>`,
 		`<p>Ignore this: <script>alert("xss")</script> and this: <style>body{}</style></p>`,
+		`<p>caf&eacute; &amp;lt;b&amp;gt;</p>`,
 	}, []queryTest{
+		{1, "café", "Should decode entities"},
+		{1, "lt", "Should decode entities once"},
 		{1, "hello", "Should match word in h1"},
 		{1, "language", "Should match word in p"},
 		{1, "go", "Should match word in b"},
@@ -43,6 +71,7 @@ func TestArrayTokenizer(t *testing.T) {
 		`["a", "b", "c"]`,
 		`{"foo": "bar", "baz": false, "bam": 42}`,
 		`{"bam": 43}`,
+		`{"lens": ["F2", "F6"]}`,
 	}, []queryTest{
 		{2, "world", "Should match a common string token"},
 		{1, "hello", "Should match a unique string token"},
@@ -57,6 +86,7 @@ func TestArrayTokenizer(t *testing.T) {
 		{1, `foo•bar`, "Should handle string•string"},
 		{2, `bam•4*`, "Should handle prefix queries and numbers"},
 		{1, `baz•false`, "Should handle bools"},
+		{1, `lens•F6`, "Should handle arrays as object values"},
 	})
 }
 
@@ -68,8 +98,27 @@ func TestHighlight(t *testing.T) {
 	err := db.QueryRow("SELECT html_snippet(docs, 0) FROM docs WHERE docs MATCH ?", q).Scan(&s)
 	if err != nil {
 		t.Fatalf("Query %q failed: %v", q, err)
+	} else if want := "d e f g Hello <mark>World</mark> This is a <mark>test</mark> of " +
+		"<mark>the Go</mark> language a b c d"; s != want {
+		t.Fatalf("Query %q: got %q, want %q", q, s, want)
 	}
-	log.Println("RECEIVED", s, "FOR QUERY", q)
+	for _, tc := range []struct {
+		text string
+		nCtx int
+		idxs [][2]int
+		want string
+	}{
+		{`<p>a b c</p><p>d e f g h</p>`, 1, [][2]int{{1, 1}, {6, 1}}, "a [b] c … f [g] h"},
+		{`<p>x &amp;lt; y<sup>1</sup></p>`, 2, [][2]int{{2, 1}}, "x &amp;lt; [y] 1"},
+	} {
+		if got := fts.HTMLSnippet(tc.nCtx, -1, "[", "]", " … ", tc.text, tc.idxs); got != tc.want {
+			t.Errorf("HTMLSnippet(%q, %v) = %q, want %q", tc.text, tc.idxs, got, tc.want)
+		}
+	}
+	if got, want := fts.PlainSnippet(3, -1, "[", "]", " … ", "a <b> c needle", [][2]int{{3, 1}}),
+		"a &lt;b&gt; c [needle]"; got != want {
+		t.Errorf("PlainSnippet = %q, want %q", got, want)
+	}
 }
 
 func newDB(t *testing.T, tokenizer string, docs []string) *sql.DB {

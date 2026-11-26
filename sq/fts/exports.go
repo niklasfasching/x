@@ -1,5 +1,3 @@
-//go:build fts5
-
 package fts
 
 /*
@@ -50,13 +48,12 @@ func getProcessFuncs() *C.char {
 }
 
 //export callProcess
-func callProcess(zName *C.char, cText *C.char, indices *C.int, nIndices C.int) *C.char {
-	f, text := processors[C.GoString(zName)], C.GoString(cText)
-	idxs := [][2]int{}
-	matches := (*[1 << 28]C.int)(unsafe.Pointer(indices))[: int(nIndices)*2 : int(nIndices)*2]
-	for i := 0; i < int(nIndices); i++ {
+func callProcess(zName, cText *C.char, nText C.int, cArg *C.char, indices *C.int, nIndices C.int) *C.char {
+	f, text := processors[C.GoString(zName)], C.GoStringN(cText, nText)
+	idxs, matches := make([][2]int, int(nIndices)), unsafe.Slice(indices, int(nIndices)*2)
+	for i := range idxs {
 		token, l := int(matches[i*2]), int(matches[i*2+1])
-		idxs = append(idxs, [2]int{token, l})
+		idxs[i] = [2]int{token, l}
 	}
-	return C.CString(f(text, idxs))
+	return C.CString(f(text, C.GoString(cArg), idxs))
 }

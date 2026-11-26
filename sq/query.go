@@ -11,16 +11,27 @@ import (
 var ErrNoResults = fmt.Errorf("empty results")
 var ErrAbortScan = fmt.Errorf("early exit scan")
 
-func Insert(c Connection, or, table string, kvs map[string]any) (int64, error) {
-	return InsertContext(context.Background(), c, or, table, kvs)
+func InsertMap(c Connection, or, table string, kvs map[string]any) (int64, error) {
+	return InsertMapContext(context.Background(), c, or, table, kvs)
 }
 
-func InsertContext(ctx context.Context, c Connection, or, table string, kvs map[string]any) (int64, error) {
-	id, _, err := ExecContext(ctx, c, "INSERT "+or+` INTO {'table} {values "kvs"}`, Args{
-		"table": table,
-		"kvs":   kvs,
-	})
+func Insert(c Connection, or, table string, v any) (int64, error) {
+	return InsertContext(context.Background(), c, or, table, v)
+}
+
+func InsertMapContext(ctx context.Context, c Connection, or, table string, kvs map[string]any) (int64, error) {
+	id, _, err := ExecContext(ctx, c, "INSERT "+or+` INTO {'table} {values "kvs"}`, Args{"table": table, "kvs": kvs})
 	return id, err
+}
+
+func InsertContext(ctx context.Context, c Connection, or, table string, v any) (int64, error) {
+	idK, idV, kvs := RowMap(v)
+	if idK != "" {
+		if rv := reflect.ValueOf(idV); rv.IsValid() && !rv.IsZero() {
+			kvs[idK] = idV
+		}
+	}
+	return InsertMapContext(ctx, c, or, table, kvs)
 }
 
 func Exec(c Connection, q string, args ...any) (id, count int64, err error) {
@@ -153,14 +164,19 @@ func Scan[T any](rows *sql.Rows, f func(T) error) error {
 	}
 	v := *new(T)
 	t := reflect.TypeOf(v)
-	fields := make(map[string]int, t.NumField())
+	fields := make(map[string][2]int, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
-		k := normalizedCol(t.Field(i).Name)
-		fields[k] = i
+		f := t.Field(i)
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			for j := 0; j < f.Type.NumField(); j++ {
+				fields[normalizedCol(f.Type.Field(j).Name)] = [2]int{i, j}
+			}
+		} else {
+			fields[normalizedCol(f.Name)] = [2]int{i, -1}
+		}
 	}
 	type colMapper struct {
-		i      int
-		v      any
+		i, j   int
 		isJSON bool
 	}
 	mappers := make([]colMapper, len(cols))
@@ -168,23 +184,34 @@ func Scan[T any](rows *sql.Rows, f func(T) error) error {
 	for i, c := range cols {
 		k := normalizedCol(c)
 		if fi, ok := fields[k]; ok {
-			if ft := t.Field(fi).Type; jsonDefault(ft) != "" {
-				mappers[i] = colMapper{i: fi, isJSON: true}
+			ft := t.Field(fi[0]).Type
+			if fi[1] != -1 {
+				ft = ft.Field(fi[1]).Type
+			}
+			if jsonDefault(ft) != "" {
+				mappers[i] = colMapper{i: fi[0], j: fi[1], isJSON: true}
 			} else {
 				ptr := reflect.New(reflect.PointerTo(ft))
-				mappers[i] = colMapper{i: fi, v: ptr.Interface()}
-				ptrs[i] = mappers[i].v
+				mappers[i] = colMapper{i: fi[0], j: fi[1]}
+				ptrs[i] = ptr.Interface()
 			}
 		} else {
-			mappers[i], ptrs[i] = colMapper{i: -1}, new(any)
+			mappers[i], ptrs[i] = colMapper{i: -1, j: -1}, new(any)
 		}
+	}
+	fieldValue := func(rv reflect.Value, m colMapper) reflect.Value {
+		fv := rv.Field(m.i)
+		if m.j != -1 {
+			fv = fv.Field(m.j)
+		}
+		return fv
 	}
 	for rows.Next() {
 		v := *new(T)
 		rv := reflect.ValueOf(&v).Elem()
 		for i, m := range mappers {
 			if m.isJSON {
-				row[i] = &JSON{V: rv.Field(m.i).Addr().Interface()}
+				row[i] = &JSON{V: fieldValue(rv, m).Addr().Interface()}
 			} else {
 				row[i] = ptrs[i]
 			}
@@ -195,7 +222,7 @@ func Scan[T any](rows *sql.Rows, f func(T) error) error {
 		for i, m := range mappers {
 			if m.i != -1 && !m.isJSON {
 				if ptr := reflect.ValueOf(row[i]); !ptr.Elem().IsNil() {
-					rv.Field(m.i).Set(ptr.Elem().Elem())
+					fieldValue(rv, m).Set(ptr.Elem().Elem())
 				}
 			}
 		}

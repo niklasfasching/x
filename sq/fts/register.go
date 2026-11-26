@@ -1,5 +1,3 @@
-//go:build fts5
-
 // Package fts implents sqlite FTS5 tokenizer for json arrays (~tags) and html.
 package fts
 
@@ -17,7 +15,7 @@ extern int callTokenize(char *zName, void *pCtx, int flags, char *pText, int nTe
 extern char* getTokenizers();
 typedef int (*xToken)(void*, int, const char*, int, int, int);
 
-extern char* callProcess(char *zName, char *text, int *indices, int n_indices);
+extern char* callProcess(char *zName, char *text, int n_text, char *arg, int *indices, int n_indices);
 extern char* getProcessFuncs();
 
 static int tokenizer_create(void* pCtx, const char** azArg, int nArg, Fts5Tokenizer** ppOut) {
@@ -35,8 +33,8 @@ static void process(const Fts5ExtensionApi *pApi, Fts5Context *pFts, sqlite3_con
     char *zName = (char*)pApi->xUserData(pFts);
     int *aMatch = 0;
     int *aPhraseSize = 0;
-    if (nVal != 1) {
-        sqlite3_result_error(pCtx, "function requires exactly 1 argument (col_idx)", -1);
+    if (nVal < 1 || nVal > 2) {
+        sqlite3_result_error(pCtx, "function requires a column index and optional text argument", -1);
         return;
     }
     if (sqlite3_value_type(apVal[0]) != SQLITE_INTEGER) {
@@ -69,8 +67,8 @@ static void process(const Fts5ExtensionApi *pApi, Fts5Context *pFts, sqlite3_con
         sqlite3_result_error_code(pCtx, rc);
         return;
     }
-    aMatch = (int*)malloc(sizeof(int) * nInst * 2);
-    if (aMatch == 0) {
+    aMatch = nInst ? (int*)malloc(sizeof(int) * nInst * 2) : 0;
+    if (nInst && aMatch == 0) {
         free(aPhraseSize);
         sqlite3_result_error_nomem(pCtx);
         return;
@@ -91,16 +89,15 @@ static void process(const Fts5ExtensionApi *pApi, Fts5Context *pFts, sqlite3_con
             nMatch++;
         }
     }
-    if (nMatch > 0) {
-        char *zResult = callProcess(zName, (char*)column_text, aMatch, nMatch);
-        if (zResult) {
-            sqlite3_result_text(pCtx, zResult, -1, free);
-        } else {
-          sqlite3_result_text(pCtx, column_text, -1, SQLITE_TRANSIENT);
-        }
-    } else {
-      sqlite3_result_text(pCtx, "", 0, SQLITE_STATIC);
+    if (nMatch == 0) {
+        sqlite3_result_text(pCtx, "", 0, SQLITE_STATIC);
+        free(aPhraseSize);
+        free(aMatch);
+        return;
     }
+    char *zResult = callProcess(zName, (char*)column_text, n_text,
+        nVal == 2 ? (char*)sqlite3_value_text(apVal[1]) : "", aMatch, nMatch);
+    sqlite3_result_text(pCtx, zResult, -1, free);
     free(aPhraseSize);
     free(aMatch);
 }
@@ -115,7 +112,7 @@ int sqlite3_extension_init(sqlite3 *db, char **pzErrMsg, const sqlite3_api_routi
     sqlite3_bind_pointer(pStmt, 1, &pFtsApi, "fts5_api_ptr", 0);
     sqlite3_step(pStmt);
     sqlite3_finalize(pStmt);
-    if (!pFtsApi) return SQLITE_ERROR;
+    if (!pFtsApi) return SQLITE_OK;
     static fts5_tokenizer t = {tokenizer_create, tokenizer_delete, tokenizer_tokenize};
     char *zNames = getTokenizers(), *zWalk = zNames;
     for (; *zWalk; zWalk += strlen(zWalk) + 1) {
@@ -142,7 +139,7 @@ import "C"
 import "fmt"
 
 type Tokenizer = func(text string, flags int, cb func(token string, flags, start, end int) error) error
-type Processor = func(text string, indexes [][2]int) string
+type Processor = func(text, arg string, indexes [][2]int) string
 
 type TokenizeFlag int
 
@@ -157,6 +154,7 @@ var tokenizers = map[string]Tokenizer{}
 var processors = map[string]Processor{}
 
 func init() {
+	Register("plain", Plain)
 	Register("json", JSON)
 	Register("html", HTML)
 	Register("html_snippet", NewHTMLSnippetProcessor(5, 3, "<mark>", "</mark>", " … "))

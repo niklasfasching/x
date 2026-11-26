@@ -14,9 +14,10 @@ import (
 	"text/template"
 	"time"
 
+	"maps"
 	"slices"
 
-	"golang.org/x/exp/maps"
+	sqlite3 "github.com/mattn/go-sqlite3"
 )
 
 type Args map[string]any
@@ -55,6 +56,11 @@ func Template(name string, v any) string {
 }
 
 func Schema(v any, rest ...string) string {
+	name, _, _ := strings.Cut(reflect.TypeOf(v).Name(), "[")
+	return SchemaAs(name, v, rest...)
+}
+
+func SchemaAs(name string, v any, rest ...string) string {
 	auto := map[string]string{
 		"CreatedAt": "create",
 		"UpdatedAt": "update",
@@ -62,14 +68,14 @@ func Schema(v any, rest ...string) string {
 	t := reflect.TypeOf(v)
 	type field struct{ Name, Kind, Fallback, Extra string }
 	fields, pk, raw := []field{}, "", ""
-	for i := 0; i < t.NumField(); i++ {
-		f, kind, fallback, extra := t.Field(i), "", "", t.Field(i).Tag.Get("sq")
+	addField := func(f reflect.StructField) {
+		kind, fallback, extra := "", "", f.Tag.Get("sq")
 		if ft := f.Type; ft == typeTime {
 			kind = "TIMESTAMP"
 			if on, ok := auto[f.Name]; ok && extra == "AUTO" {
 				extra, raw = "", raw+Template("schema-field-default", map[string]any{
 					"on":      on,
-					"table":   t.Name(),
+					"table":   name,
 					"field":   f.Name,
 					"when":    "'0001-01-01 00:00:00+00:00'",
 					"default": "CURRENT_TIMESTAMP",
@@ -77,14 +83,26 @@ func Schema(v any, rest ...string) string {
 			}
 		} else if v := jsonDefault(f.Type); v != "" {
 			kind, fallback = "JSON_TEXT", v
-		} else if name := strings.ToLower(f.Name); f.Type.Kind() == reflect.Int &&
-			(name == "rowid" || name == "id") {
-			kind, pk = "INTEGER PRIMARY KEY AUTOINCREMENT", f.Name
+		} else if name := strings.ToLower(f.Name); name == "rowid" || name == "id" {
+			if f.Type.Kind() == reflect.Int {
+				kind, pk = "INTEGER PRIMARY KEY AUTOINCREMENT", f.Name
+			} else {
+				kind, pk = "PRIMARY KEY", f.Name
+			}
 		}
 		fields = append(fields, field{f.Name, kind, fallback, extra})
 	}
+	for i := 0; i < t.NumField(); i++ {
+		if f := t.Field(i); f.Anonymous && f.Type.Kind() == reflect.Struct {
+			for j := 0; j < f.Type.NumField(); j++ {
+				addField(f.Type.Field(j))
+			}
+		} else {
+			addField(f)
+		}
+	}
 	return Template("schema", map[string]any{
-		"name":   t.Name(),
+		"name":   name,
 		"pk":     pk,
 		"fields": fields,
 		"rest":   strings.Join(rest, ", "),
@@ -98,10 +116,9 @@ func RowMap[T any](v T) (string, any, map[string]any) {
 		rv, t = rv.Elem(), t.Elem()
 	}
 	kvs, idK, idV := make(map[string]any, t.NumField()), "", any(nil)
-	for i := 0; i < t.NumField(); i++ {
-		f, v := t.Field(i), rv.Field(i).Interface()
+	addField := func(f reflect.StructField, v any) {
 		if sq := f.Tag.Get("sq"); strings.Contains(sq, " AS (") {
-			continue
+			return
 		} else if k := f.Name; k == "ID" || k == "RowID" || strings.Contains(sq, "PRIMARY KEY") {
 			idK, idV = k, v
 		} else if jsonDefault(f.Type) != "" {
@@ -110,13 +127,112 @@ func RowMap[T any](v T) (string, any, map[string]any) {
 			kvs[k] = v
 		}
 	}
+	for i := 0; i < t.NumField(); i++ {
+		if f := t.Field(i); f.Anonymous && f.Type.Kind() == reflect.Struct {
+			for j := 0; j < f.Type.NumField(); j++ {
+				addField(f.Type.Field(j), rv.Field(i).Field(j).Interface())
+			}
+		} else {
+			addField(f, rv.Field(i).Interface())
+		}
+	}
 	return idK, idV, kvs
+}
+
+func FuncHook(fs map[string]any) func(c *sqlite3.SQLiteConn) error {
+	all := map[string]any{}
+	maps.Copy(all, defaultFuncs)
+	maps.Copy(all, fs)
+	return func(c *sqlite3.SQLiteConn) error {
+		for name, f := range all {
+			v, isPure := f.(PureFunc)
+			if isPure {
+				f = v.F
+			}
+			if err := c.RegisterFunc(name, f, isPure); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func SandboxHook(maxBytesDB int, busyTimeout time.Duration) func(c *sqlite3.SQLiteConn) error {
+	return func(c *sqlite3.SQLiteConn) error {
+		filename, pageSize := c.GetFilename("main"), 4096
+		maxPageCount, busyTimeoutMS := maxBytesDB/pageSize, busyTimeout/time.Millisecond
+		if _, err := c.Exec(fmt.Sprintf("PRAGMA page_size=%d", pageSize), nil); err != nil {
+			return err
+		} else if _, err := c.Exec(fmt.Sprintf("PRAGMA max_page_count=%d", maxPageCount), nil); err != nil {
+			return err
+		} else if _, err := c.Exec(fmt.Sprintf("PRAGMA busy_timeout=%d", busyTimeoutMS), nil); err != nil {
+			return err
+		}
+		c.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, maxBytesDB/10)
+		c.SetLimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, maxBytesDB/10)
+		c.SetLimit(sqlite3.SQLITE_LIMIT_COLUMN, 100)
+		c.RegisterAuthorizer(func(op int, a1, a2, a3 string) int {
+			switch op {
+			case sqlite3.SQLITE_ATTACH:
+				if isSelf := a1 == strings.TrimSuffix(filename, ".tmp"); isSelf {
+					return sqlite3.SQLITE_OK
+				}
+				return sqlite3.SQLITE_DENY
+			case sqlite3.SQLITE_PRAGMA:
+				switch a1 {
+				case "journal_mode", "synchronous", "foreign_keys",
+					"busy_timeout", "table_list", "table_info":
+					return sqlite3.SQLITE_OK
+				}
+				return sqlite3.SQLITE_DENY
+			case sqlite3.SQLITE_FUNCTION:
+				switch strings.ToLower(a2) {
+				case "load_extension", "edit", "readfile", "writefile":
+					return sqlite3.SQLITE_DENY
+				}
+				return sqlite3.SQLITE_OK
+			case
+				sqlite3.SQLITE_CREATE_VTABLE,
+				sqlite3.SQLITE_DROP_VTABLE,
+				sqlite3.SQLITE_DETACH:
+				return sqlite3.SQLITE_DENY
+			default:
+				return sqlite3.SQLITE_OK
+			}
+		})
+		return nil
+	}
+}
+
+func (db *DB) DumpSQL(ctx context.Context) (map[string]string, error) {
+	dump := map[string]string{}
+	ts, err := Tables(db, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range slices.Sorted(maps.Keys(ts)) {
+		w := &strings.Builder{}
+		qs := []string{}
+		for _, c := range ts[n] {
+			qs = append(qs, "quote(`"+c+"`)")
+		}
+		q := fmt.Sprintf("SELECT 'INSERT INTO `%[1]s` VALUES(' || %[2]s || ');' FROM `%[1]s` ",
+			n, strings.Join(qs, " || ',' || "))
+		if err := EachContext[string](ctx, db, q, func(s string) error {
+			fmt.Fprintf(w, "%s\n", s)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		dump[n] = w.String()
+	}
+	return dump, nil
 }
 
 func Tables(c Connection, caseInsensitive bool) (map[string][]string, error) {
 	sql := `SELECT name, (SELECT group_concat(name) FROM pragma_table_info(tl.name)) as columns
             FROM pragma_table_list tl
-            WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_migrations'`
+            WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_migrations'`
 	ts, err := QueryMapContext[string](context.Background(), c, sql)
 	m := map[string][]string{}
 	for _, t := range ts {
@@ -138,7 +254,7 @@ func CopyContext(ctx context.Context, name string, oldDB, newDB *DB, requireForw
 	if err != nil {
 		return fmt.Errorf("failed to list tables to rebuild: %w", err)
 	}
-	if _, _, err := ExecContext(ctx, oldDB, "PRAGMA journal_mode=delete"); err != nil {
+	if _, _, err := ExecContext(ctx, oldDB, "PRAGMA main.journal_mode=delete"); err != nil {
 		return fmt.Errorf("failed to ensure default journal mode: %w", err)
 	}
 	if err := oldDB.Close(); err != nil {
@@ -352,7 +468,7 @@ func jsonDefault(t reflect.Type) string {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t == typeTime {
+	if t == typeTime || t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 		return ""
 	}
 	switch t.Kind() {

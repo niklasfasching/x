@@ -1,4 +1,4 @@
-//go:build fts5 && cshared
+//go:build cshared
 
 package fts
 
