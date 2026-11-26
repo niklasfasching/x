@@ -25,10 +25,10 @@ func testRange(t *testing.T, reqRange string, size, expectedOff, expectedLen int
 	http.ServeContent(w1, r1, "", time.Time{}, bytes.NewReader(make([]byte, size)))
 	r2, w2 := httptest.NewRequest("GET", "/", nil), &httptest.ResponseRecorder{}
 	r2.Header.Set("Range", reqRange)
-	parsedOff, parsedLen := HandleByteRange(r2, w2, size)
+	parsedOff, parsedLen, ok := HandleByteRange(r2, w2, size)
 	res1, res2 := w1.Result(), w2.Result()
 	h1, h2 := res1.Header, res2.Header
-	if expectedOff == 0 && expectedLen == 0 && parsedOff == 0 && parsedLen == 0 && res2.StatusCode == 200 {
+	if expectedOff == 0 && expectedLen == 0 && !ok && res2.StatusCode == 200 {
 		return
 	} else if res1.StatusCode != res2.StatusCode {
 		t.Fatalf("expected=%d actual=%d", res1.StatusCode, res2.StatusCode)

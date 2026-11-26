@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 func NewPublicDialer(dialer *net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
@@ -22,7 +24,7 @@ func NewPublicDialer(dialer *net.Dialer) func(context.Context, string, string) (
 			return nil, err
 		}
 		for _, ip := range ips {
-			if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+			if !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedAddressSpace.Contains(ip.Unmap()) {
 				return nil, fmt.Errorf("restricted ip: %v", ip)
 			}
 		}
